@@ -186,12 +186,32 @@
                                 <input type="checkbox" id="pref-prefer-ocr" class="accent-blue-600 w-5 h-5">
                             </label>
                         </div>
+                        <div id="push-settings" class="hidden bg-sky-50 p-5 rounded-2xl card-shadow mb-4">
+                            <h3 class="font-bold text-slate-800 mb-3 flex items-center gap-2">
+                                <i class="fa-solid fa-bell text-rose-500"></i> Notifiche sul telefono
+                            </h3>
+                            <p class="text-[11px] text-slate-500 mb-3 leading-relaxed">
+                                Un avviso all'orario di ogni farmaco, anche ad app chiusa. Serve la connessione internet. I nomi dei farmaci restano sul telefono: online vengono salvati solo gli orari.
+                            </p>
+                            <p id="push-status" class="text-xs font-bold text-slate-600 mb-3" role="status"></p>
+                            <button id="btn-push-enable" onclick="app.enablePush()" class="w-full py-3 bg-blue-600 text-white rounded-xl font-bold text-sm shadow-md active:scale-95 transition-all">Attiva notifiche</button>
+                            <div id="push-active-controls" class="hidden">
+                                <label class="flex items-center justify-between gap-3 p-2 mb-3 hover:bg-white/60 rounded-lg cursor-pointer">
+                                    <span class="text-xs font-bold text-slate-600">Mostra i nomi dei farmaci nella notifica</span>
+                                    <input type="checkbox" id="pref-push-names" onchange="app.setPushNames(this.checked)" class="accent-blue-600 w-5 h-5 shrink-0">
+                                </label>
+                                <div class="grid grid-cols-2 gap-3">
+                                    <button onclick="app.testPush()" class="py-3 bg-blue-600 text-white rounded-xl font-bold text-xs shadow-md active:scale-95 transition-all">Invia una prova</button>
+                                    <button onclick="app.disablePush()" class="py-3 bg-white text-slate-600 border border-slate-200 rounded-xl font-bold text-xs active:scale-95 transition-all">Disattiva</button>
+                                </div>
+                            </div>
+                        </div>
                         <div class="bg-sky-50 p-5 rounded-2xl card-shadow mb-4">
                             <h3 class="font-bold text-slate-800 mb-3 flex items-center gap-2">
-                                <i class="fa-regular fa-bell text-rose-500"></i> Promemoria & Sveglia
+                                <i class="fa-regular fa-calendar-check text-rose-500"></i> Promemoria nel calendario
                             </h3>
                             <p class="text-[11px] text-slate-400 mb-4 leading-relaxed">
-                                Sincronizza la terapia con il calendario del tuo telefono (Google/iOS) per ricevere avvisi infallibili anche a telefono spento.
+                                Aggiunge la terapia al calendario del telefono (Google/iOS), che avvisa anche senza internet. Se cambi la terapia, esportala di nuovo.
                             </p>
                             <div class="grid grid-cols-2 gap-3">
                                 <button onclick="app.exportToCalendar('PUBLISH')" class="flex flex-col items-center justify-center p-4 border border-slate-200 rounded-xl hover:bg-slate-50 transition-colors group">
@@ -1631,6 +1651,7 @@
             <script defer src="js/doctor.js"></script>
             <script defer src="js/health.js"></script>
             <script defer src="js/reminders.js"></script>
+            <script defer src="js/push.js"></script>
             <script defer src="js/backup.js"></script>
             <script defer src="js/contacts.js"></script>
             <script defer src="js/main.js"></script>

@@ -1204,10 +1204,12 @@ Object.assign(app, {
 
         let count = 0;
 
-        // Resetta lo stato 'taken' di tutti i farmaci
+        // Resetta lo stato 'taken' di tutti i farmaci (e lo storico di oggi, usato dalle statistiche)
+        const todayISO = this.getLocalDateString();
         profile.meds.forEach(med => {
             if (med.taken) {
                 med.taken = false;
+                if (med.history) delete med.history[todayISO];
                 count++;
             }
         });

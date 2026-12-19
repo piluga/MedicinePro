@@ -2,6 +2,9 @@
 // Promemoria nel calendario del telefono (file .ics)
 
 Object.assign(app, {
+    // Orario di ogni fascia quando il farmaco non ne ha uno specifico (calendario e notifiche)
+    STANDARD_TIMES: { 'Mattina': '08:00', 'Pomeriggio': '14:00', 'Sera': '20:00' },
+
     // --- LOGICA CALENDARIO RAGGRUPPATA ---
 
     // Promemoria nel calendario del telefono: un evento ripetuto per ogni farmaco e fascia oraria
@@ -10,12 +13,7 @@ Object.assign(app, {
         const now = new Date();
         const todayStr = app.getLocalDateString(now);
 
-        // Mappa Orari Standard
-        const STANDARD_TIMES = {
-            'Mattina': '08:00',
-            'Pomeriggio': '14:00', // Spostato alle 14:00 per differenziarlo dal pranzo
-            'Sera': '20:00'
-        };
+        const STANDARD_TIMES = this.STANDARD_TIMES;
 
         // Mappa Giorni della settimana per formato ICS
         const ICS_DAYS = {

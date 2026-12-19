@@ -116,6 +116,8 @@ const app = {
                 this.renderMedications();
             }
         }, 60 * 1000);
+
+        this.initPush();
     },
     // --- GESTIONE MODALI DI SISTEMA ---
     showAlert(title, message) {
@@ -275,6 +277,7 @@ const app = {
         document.getElementById('pref-show-image').checked = (prefs.showImage !== false);
         // Scanner: preferisci sempre l'OCR gratuito, anche se è configurata una chiave Gemini
         document.getElementById('pref-prefer-ocr').checked = !!prefs.preferOcr;
+        this.renderPushSettings();
         // ----------------------------
 
         window.scrollTo(0, 0);
@@ -465,7 +468,7 @@ const app = {
             return false;
         }
         // Fuori dal try: un errore dell'interfaccia non va scambiato per un salvataggio fallito
-        try { this.updateShoppingBtnState(); } catch (e) { console.error(e); }
+        try { this.updateShoppingBtnState(); this.requestPushSync(); } catch (e) { console.error(e); }
         return true;
     },
     generateId() { return Date.now().toString(36) + Math.random().toString(36).slice(2); },

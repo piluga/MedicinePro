@@ -1,0 +1,226 @@
+// MedicinePro - push.js
+// Notifiche sul telefono, anche ad app chiusa (servizio in worker/, indirizzo in config.js)
+//
+// - Al servizio si mandano SOLO gli orari dei prossimi avvisi, mai nomi di persone o farmaci.
+// - Il "piano" con i nomi resta sul telefono (IndexedDB, chiave PushPlan): all'arrivo del
+//   segnale è sw.js a leggerlo e a comporre la notifica.
+
+Object.assign(app, {
+    PUSH_DAYS: 30,        // giorni programmati in anticipo (si rinnovano a ogni apertura dell'app)
+    PUSH_STATE_KEY: 'MedicineProPush',
+    pushSyncTimer: null,
+
+    // Impostazioni di QUESTO telefono: non fanno parte del backup
+    getPushState() {
+        try { return JSON.parse(localStorage.getItem(this.PUSH_STATE_KEY)) || {}; } catch (e) { return {}; }
+    },
+    setPushState(changes) {
+        try { localStorage.setItem(this.PUSH_STATE_KEY, JSON.stringify({ ...this.getPushState(), ...changes })); } catch (e) { /* memoria non disponibile */ }
+    },
+
+    // Motivo per cui le notifiche non si possono usare qui (null = si possono usare)
+    pushUnsupportedReason() {
+        if (window.navigator.standalone === false) {
+            return "Su iPhone e iPad le notifiche funzionano solo con l'app installata: apri il sito in Safari, tocca Condividi, poi \"Aggiungi alla schermata Home\" e apri MedicinePro da lì (serve iOS 16.4 o successivo).";
+        }
+        if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window) || typeof idbKeyval === 'undefined') {
+            return "Questo browser non supporta le notifiche.";
+        }
+        return null;
+    },
+
+    // Promemoria dei prossimi giorni: un elemento per ogni dose prevista e non ancora presa
+    buildPushPlan(now = new Date()) {
+        const entries = [];
+        const todayISO = this.getLocalDateString(now);
+        for (let i = 0; i < this.PUSH_DAYS; i++) {
+            const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i);
+            const iso = this.getLocalDateString(day);
+            this.data.profiles.forEach(profile => profile.meds.forEach(med => {
+                if (!this.isScheduledOn(med, iso)) return;
+                if (iso === todayISO && med.taken && this.data.lastOpened === todayISO) return;
+                const time = (med.daySpecificTimes && med.daySpecificTimes[iso]) || med.specificTime || this.STANDARD_TIMES[med.time] || '08:00';
+                const [h, m] = time.split(':').map(Number);
+                const at = new Date(day.getFullYear(), day.getMonth(), day.getDate(), h, m).getTime();
+                if (!Number.isFinite(at)) return;
+                entries.push({ at, profile: profile.nickname || profile.name, med: med.name, dose: this.getDoseOn(med, iso) || '' });
+            }));
+        }
+        entries.sort((a, b) => a.at - b.at);
+        // Ultimo avviso: se l'app non viene aperta per un mese, ricorda di riaprirla
+        const renewAt = entries.length
+            ? new Date(now.getFullYear(), now.getMonth(), now.getDate() + this.PUSH_DAYS, 9, 0).getTime() : null;
+        return { entries, renewAt, showNames: !!this.getPushState().showNames };
+    },
+
+    pushTimes(plan, now = Date.now()) {
+        // 3 minuti di margine: un avviso di questo istante non va perso se si salva proprio ora
+        const times = plan.entries.map(e => e.at);
+        if (plan.renewAt) times.push(plan.renewAt);
+        return [...new Set(times)].filter(t => t > now - 3 * 60 * 1000);
+    },
+
+    // keepalive: la richiesta si completa anche se l'app viene chiusa subito dopo
+    async pushRequest(path, body) {
+        const res = await fetch(PUSH_SERVER_URL.replace(/\/+$/, '') + path, body
+            ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), keepalive: true }
+            : {});
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || `errore ${res.status}`);
+        return data;
+    },
+
+    async getPushSubscription(create = false) {
+        const reg = await navigator.serviceWorker.ready;
+        let sub = await reg.pushManager.getSubscription();
+        if (sub || !create) return sub;
+        const { key } = await this.pushRequest('/push/key');
+        const raw = atob(key.replace(/-/g, '+').replace(/_/g, '/'));
+        return reg.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: Uint8Array.from(raw, c => c.charCodeAt(0))
+        });
+    },
+
+    async enablePush() {
+        const reason = this.pushUnsupportedReason();
+        if (reason) { this.showAlert("Notifiche non disponibili", reason); return; }
+
+        // Il permesso va chiesto subito dopo il tocco, prima di qualsiasi attesa
+        const permission = await Notification.requestPermission();
+        if (permission !== 'granted') {
+            this.showAlert("Permesso negato", "Per ricevere i promemoria consenti le notifiche di MedicinePro nelle impostazioni del telefono, poi riprova.");
+            this.renderPushSettings();
+            return;
+        }
+
+        this.toggleLoading(true, "Attivazione notifiche...");
+        try {
+            // Un'iscrizione vecchia potrebbe appartenere a un altro servizio: si riparte da zero
+            const old = await this.getPushSubscription();
+            if (old) await old.unsubscribe();
+            await this.getPushSubscription(true);
+            this.setPushState({ enabled: true, synced: null });
+            await this.syncPush();
+            this.showAlert("Notifiche attive", "Riceverai un avviso all'orario di ogni farmaco. Usa \"Invia una prova\" per verificare che arrivi.");
+        } catch (err) {
+            console.error('Attivazione notifiche:', err);
+            const sub = await this.getPushSubscription().catch(() => null);
+            if (sub) await sub.unsubscribe().catch(() => {});
+            this.setPushState({ enabled: false });
+            this.showAlert("Errore", "Non è stato possibile attivare le notifiche. Verifica la connessione internet e riprova.\n\nMotivo: " + err.message);
+        } finally {
+            this.toggleLoading(false);
+            this.renderPushSettings();
+        }
+    },
+
+    async disablePush() {
+        this.setPushState({ enabled: false, synced: null });
+        clearTimeout(this.pushSyncTimer);
+        try {
+            const sub = await this.getPushSubscription();
+            if (sub) {
+                // Annullare l'iscrizione basta a fermare gli avvisi, anche se il servizio non risponde
+                await sub.unsubscribe();
+                await this.pushRequest('/push/remove', { endpoint: sub.endpoint }).catch(() => {});
+            }
+            await idbKeyval.del('PushPlan');
+        } catch (err) { console.error('Disattivazione notifiche:', err); }
+        this.renderPushSettings();
+        this.showAlert("Notifiche disattivate", "Questo telefono non riceverà più promemoria.");
+    },
+
+    // Salva il piano sul telefono e manda gli orari al servizio (solo se sono cambiati)
+    async syncPush() {
+        if (!PUSH_SERVER_URL || !this.getPushState().enabled) return;
+        const plan = this.buildPushPlan();
+        await idbKeyval.set('PushPlan', plan);
+        await this.closeDoneNotifications(plan);
+
+        // Se il telefono ha annullato l'iscrizione, la si ricrea
+        const sub = await this.getPushSubscription(true);
+        const times = this.pushTimes(plan);
+        const signature = sub.endpoint + '|' + times.join();
+        if (signature === this.getPushState().synced) return;
+        await this.pushRequest('/push/sync', { endpoint: sub.endpoint, times });
+        this.setPushState({ synced: signature, failed: false });
+    },
+
+    // Farmaci tutti segnati: toglie l'avviso rimasto nella tendina
+    async closeDoneNotifications(plan) {
+        if (plan.entries.some(e => e.at <= Date.now())) return;
+        const reg = await navigator.serviceWorker.ready;
+        (await reg.getNotifications({ tag: 'medicinepro-due' })).forEach(n => n.close());
+    },
+
+    // Chiamata a ogni salvataggio e apertura. Una sola sincronizzazione alla volta:
+    // altrimenti una richiesta vecchia potrebbe arrivare dopo quella nuova
+    requestPushSync(delay = 800) {
+        if (!PUSH_SERVER_URL || !this.getPushState().enabled) return;
+        clearTimeout(this.pushSyncTimer);
+        this.pushSyncTimer = setTimeout(() => {
+            this.pushSyncTimer = null;
+            this.pushQueue = (this.pushQueue || Promise.resolve())
+                .then(() => this.syncPush())
+                .catch(err => {
+                    // Offline o servizio irraggiungibile: si riprova alla prossima apertura o connessione
+                    console.warn('Sincronizzazione notifiche non riuscita:', err);
+                    this.setPushState({ failed: true });
+                })
+                .then(() => this.renderPushSettings());
+        }, delay);
+    },
+
+    async testPush() {
+        this.toggleLoading(true, "Invio della prova...");
+        try {
+            await this.syncPush();
+            const sub = await this.getPushSubscription();
+            await idbKeyval.set('PushTest', Date.now());
+            await this.pushRequest('/push/test', { endpoint: sub.endpoint });
+            this.showAlert("Prova inviata", "La notifica dovrebbe arrivare entro pochi secondi.");
+        } catch (err) {
+            console.error('Prova notifiche:', err);
+            this.setPushState({ synced: null });
+            this.showAlert("Errore", "Prova non riuscita. Verifica la connessione internet e riprova.\n\nMotivo: " + err.message);
+        } finally {
+            this.toggleLoading(false);
+        }
+    },
+
+    setPushNames(checked) {
+        this.setPushState({ showNames: checked });
+        this.requestPushSync(0);
+    },
+
+    renderPushSettings() {
+        const box = document.getElementById('push-settings');
+        box.classList.toggle('hidden', !PUSH_SERVER_URL);
+        if (!PUSH_SERVER_URL) return;
+        const state = this.getPushState();
+        const allowed = 'Notification' in window && Notification.permission === 'granted';
+        const active = !!state.enabled && allowed;
+
+        let status = 'Non attive su questo telefono.';
+        if (state.enabled && !allowed) status = 'Bloccate: consenti le notifiche di MedicinePro nelle impostazioni del telefono.';
+        else if (active && state.failed) status = 'Attive, ma le ultime modifiche non sono ancora state inviate: serve la connessione internet.';
+        else if (active) status = 'Attive su questo telefono.';
+        document.getElementById('push-status').textContent = status;
+
+        document.getElementById('btn-push-enable').classList.toggle('hidden', active);
+        document.getElementById('push-active-controls').classList.toggle('hidden', !active);
+        document.getElementById('pref-push-names').checked = !!state.showNames;
+    },
+
+    initPush() {
+        this.renderPushSettings();
+        this.requestPushSync();
+        window.addEventListener('online', () => this.requestPushSync());
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') this.requestPushSync();
+            // App che si chiude con modifiche in attesa: si inviano subito
+            else if (this.pushSyncTimer) this.requestPushSync(0);
+        });
+    }
+});

@@ -2,7 +2,7 @@
 // questo nome a ogni modifica di js/*.js, index.html o style.css: basta pubblicare.
 // Incrementalo solo se cambi l'elenco delle risorse precaricate qui sotto
 // (per esempio se aggiungi o rinomini un file in js/).
-const CACHE_NAME = 'medicinepro-cache-v31';
+const CACHE_NAME = 'medicinepro-cache-v33';
 
 // Tempo massimo di attesa della rete per i file locali prima di usare la cache
 const NETWORK_TIMEOUT_MS = 4000;
@@ -26,6 +26,7 @@ const localUrls = [
     './js/doctor.js',
     './js/health.js',
     './js/reminders.js',
+    './js/push.js',
     './js/backup.js',
     './js/contacts.js',
     './js/main.js',
@@ -178,10 +179,87 @@ self.addEventListener('fetch', event => {
     const url = new URL(request.url);
     if (BYPASS_HOSTS.some(host => url.hostname === host || url.hostname.endsWith('.' + host))) return;
     if (url.pathname.startsWith('/__/auth/')) return; // handler login Firebase
+    if (url.pathname.startsWith('/push/')) return; // servizio notifiche
 
     if (url.origin === self.location.origin) {
         event.respondWith(networkFirst(event));
     } else {
         event.respondWith(staleWhileRevalidate(event));
     }
+});
+
+// ==========================================
+// NOTIFICHE PUSH
+// ==========================================
+// Il segnale che arriva dal servizio (worker/) è vuoto: il testo si compone qui,
+// leggendo il piano che js/push.js ha salvato sul telefono.
+const LATE_MS = 4 * 3600 * 1000; // un avviso più vecchio di così non si mostra più
+
+// Legge (e se richiesto cancella) un valore dal database usato da idb-keyval nell'app
+function readStored(key, remove = false) {
+    return new Promise((resolve, reject) => {
+        const open = indexedDB.open('keyval-store');
+        // Stesso archivio creato da idb-keyval: altrimenti l'app lo troverebbe incompleto
+        open.onupgradeneeded = () => open.result.createObjectStore('keyval');
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+            const tx = open.result.transaction('keyval', remove ? 'readwrite' : 'readonly');
+            const store = tx.objectStore('keyval');
+            const get = store.get(key);
+            if (remove) store.delete(key);
+            tx.oncomplete = () => { open.result.close(); resolve(get.result); };
+            tx.onabort = () => { open.result.close(); reject(tx.error); };
+        };
+    });
+}
+
+function describePush(plan, testAt, now) {
+    if (testAt && now - testAt < 2 * 60 * 1000) {
+        return { title: 'Notifica di prova', body: 'Le notifiche di MedicinePro funzionano.', tag: 'medicinepro-test' };
+    }
+    const due = ((plan && plan.entries) || []).filter(e => e.at <= now + 60 * 1000 && e.at >= now - LATE_MS);
+    if (due.length > 0) {
+        let body;
+        if (plan.showNames) {
+            const several = new Set(plan.entries.map(e => e.profile)).size > 1;
+            body = due.map(e => (several ? e.profile + ': ' : '') + e.med + (e.dose ? ' (' + e.dose + ')' : '')).join('\n');
+        } else {
+            body = due.length === 1 ? 'Hai 1 farmaco da prendere.' : `Hai ${due.length} farmaci da prendere.`;
+        }
+        return { title: 'È ora dei farmaci', body, tag: 'medicinepro-due' };
+    }
+    if (plan && plan.renewAt && now >= plan.renewAt - 60 * 1000) {
+        return { title: 'Apri MedicinePro', body: "Non apri l'app da un mese: aprila per continuare a ricevere i promemoria.", tag: 'medicinepro-due' };
+    }
+    // Una notifica va mostrata comunque: se il segnale resta "muto" il telefono revoca il permesso
+    return { title: 'MedicinePro', body: 'Nessun farmaco da segnare adesso.', tag: 'medicinepro-due' };
+}
+
+self.addEventListener('push', event => {
+    event.waitUntil((async () => {
+        let message;
+        try {
+            const testAt = await readStored('PushTest', true);
+            message = describePush(await readStored('PushPlan'), testAt, Date.now());
+        } catch (err) {
+            // Dati illeggibili: meglio un avviso generico che nessun avviso
+            message = { title: 'È ora dei farmaci', body: "Apri l'app per vedere cosa prendere.", tag: 'medicinepro-due' };
+        }
+        await self.registration.showNotification(message.title, {
+            body: message.body,
+            tag: message.tag,
+            renotify: true,
+            icon: './icons/icon-192.png',
+            lang: 'it'
+        });
+    })());
+});
+
+self.addEventListener('notificationclick', event => {
+    event.notification.close();
+    event.waitUntil((async () => {
+        const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+        if (windows.length > 0) return windows[0].focus();
+        return self.clients.openWindow('./index.html');
+    })());
 });
