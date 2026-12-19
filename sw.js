@@ -2,7 +2,7 @@
 // questo nome a ogni modifica di js/*.js, index.html o style.css: basta pubblicare.
 // Incrementalo solo se cambi l'elenco delle risorse precaricate qui sotto
 // (per esempio se aggiungi o rinomini un file in js/).
-const CACHE_NAME = 'medicinepro-cache-v34';
+const CACHE_NAME = 'medicinepro-cache-v35';
 
 // Tempo massimo di attesa della rete per i file locali prima di usare la cache
 const NETWORK_TIMEOUT_MS = 4000;
@@ -252,7 +252,9 @@ self.addEventListener('push', event => {
             renotify: true,
             icon: './icons/icon-192.png',
             badge: './icons/badge-96.png', // simbolo nella barra di stato Android (sagoma bianca)
-            lang: 'it'
+            lang: 'it',
+            // La prova apre solo l'app, gli altri avvisi portano ai farmaci da prendere
+            data: { due: message.tag === 'medicinepro-due' }
         });
     })());
 });
@@ -260,8 +262,14 @@ self.addEventListener('push', event => {
 self.addEventListener('notificationclick', event => {
     event.notification.close();
     event.waitUntil((async () => {
-        const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-        if (windows.length > 0) return windows[0].focus();
-        return self.clients.openWindow('./index.html');
+        const due = !!(event.notification.data && event.notification.data.due);
+        // Solo le finestre di MedicinePro: sullo stesso dominio possono esserci altre app
+        const open = (await self.clients.matchAll({ type: 'window', includeUncontrolled: true }))
+            .find(w => w.url.startsWith(self.registration.scope));
+        if (open) {
+            if (due) open.postMessage({ type: 'da-prendere' });
+            return open.focus();
+        }
+        return self.clients.openWindow(due ? './index.html#da-prendere' : './index.html');
     })());
 });

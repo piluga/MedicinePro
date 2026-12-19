@@ -18,7 +18,10 @@ Object.assign(app, {
         this.expandedSections = [activeTime];
 
         this.renderMedications();
-        if (profile) this.checkTherapyEnd(profile);
+        if (profile) {
+            this.revealDueMeds(profile);
+            this.checkTherapyEnd(profile);
+        }
     },
     selectAvatar(type) {
         this.newProfileAvatar = type;
@@ -200,6 +203,7 @@ Object.assign(app, {
 
             const div = document.createElement('div');
             div.className = `${theme.bg} ${theme.border} p-4 rounded-xl card-shadow flex justify-between items-center cursor-pointer border hover:shadow-md transition-all`;
+            if (p.meds.some(m => this.isDueHighlighted(m))) div.classList.add('due-highlight');
             div.onclick = () => this.openProfile(p.id);
 
             const percClass = perc === 100 ? 'text-green-600' : theme.progress;

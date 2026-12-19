@@ -43,7 +43,7 @@ Object.assign(app, {
                 const [h, m] = time.split(':').map(Number);
                 const at = new Date(day.getFullYear(), day.getMonth(), day.getDate(), h, m).getTime();
                 if (!Number.isFinite(at)) return;
-                entries.push({ at, profile: profile.nickname || profile.name, med: med.name, dose: this.getDoseOn(med, iso) || '' });
+                entries.push({ at, profileId: profile.id, medId: med.id, profile: profile.nickname || profile.name, med: med.name, dose: this.getDoseOn(med, iso) || '' });
             }));
         }
         entries.sort((a, b) => a.at - b.at);
@@ -213,7 +213,62 @@ Object.assign(app, {
         document.getElementById('pref-push-names').checked = !!state.showNames;
     },
 
+    // --- TOCCO SULLA NOTIFICA: porta ai farmaci da prendere ---
+    dueHighlight: { day: '', ids: [] },
+
+    // Farmaco da evidenziare: era nella notifica e non è ancora stato segnato
+    isDueHighlighted(med) {
+        const today = this.getLocalDateString();
+        return this.dueHighlight.day === today && this.dueHighlight.ids.includes(med.id) &&
+            !med.taken && this.isScheduledOn(med, today);
+    },
+
+    openDueMeds() {
+        // Finestra aperta (es. modifica di un farmaco): cambiare profilo sotto farebbe perdere il lavoro
+        const passive = ['modal-new-day', 'modal-app-updated', 'modal-alert'];
+        if ([...document.querySelectorAll('[id^="modal-"]:not(.hidden)')].some(m => !passive.includes(m.id))) return;
+
+        const due = this.buildPushPlan().entries.filter(e => e.at <= Date.now() + 60 * 1000);
+        if (due.length === 0) return; // già segnati: l'app si apre normalmente
+
+        this.dueHighlight = { day: this.getLocalDateString(), ids: due.map(e => e.medId) };
+        // Conta l'orario più recente, cioè quello che ha fatto partire la notifica
+        const last = due[due.length - 1].at;
+        const profileIds = [...new Set(due.filter(e => e.at === last).map(e => e.profileId))];
+        this.goHome();
+        // Più persone alla stessa ora: resta la Home con i loro profili evidenziati
+        if (profileIds.length === 1) this.openProfile(profileIds[0]);
+        else window.scrollTo(0, 0);
+    },
+
+    // All'apertura del profilo: apre le fasce dei farmaci evidenziati e scorre fino all'ultimo in ordine di orario
+    revealDueMeds(profile) {
+        const ids = this.dueHighlight.ids.filter(id => profile.meds.some(m => m.id === id && this.isDueHighlighted(m)));
+        if (ids.length === 0) return;
+        const slots = profile.meds.filter(m => ids.includes(m.id)).map(m => m.time);
+        this.expandedSections = [...new Set([...this.expandedSections, ...slots])];
+        this.renderMedications();
+        const target = ids[ids.length - 1];
+        const card = [...document.querySelectorAll('[data-med-id]')].find(c => c.dataset.medId === target);
+        if (card) card.scrollIntoView({ block: 'center' });
+    },
+
+    // App aperta da chiusa toccando la notifica (indirizzo usato da sw.js)
+    checkDueLink() {
+        if (location.hash !== '#da-prendere') return;
+        history.replaceState(null, '', location.pathname + location.search);
+        this.openDueMeds();
+    },
+
     initPush() {
+        this.checkDueLink();
+        window.addEventListener('hashchange', () => this.checkDueLink());
+        if ('serviceWorker' in navigator) {
+            // App già aperta: il tocco arriva come messaggio da sw.js
+            navigator.serviceWorker.addEventListener('message', e => {
+                if (e.data && e.data.type === 'da-prendere') this.openDueMeds();
+            });
+        }
         this.renderPushSettings();
         this.requestPushSync();
         window.addEventListener('online', () => this.requestPushSync());

@@ -382,3 +382,8 @@
             border-color: #a855f7;
             color: #7e22ce;
         }
+        /* Farmaci (e profili) raggiunti toccando la notifica, finché non sono segnati come presi */
+        .due-highlight {
+            outline: 3px solid #2563eb;
+            outline-offset: 2px;
+        }

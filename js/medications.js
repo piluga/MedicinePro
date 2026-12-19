@@ -763,6 +763,8 @@ Object.assign(app, {
         } else {
             this.fillScheduledMedCard(card, med, time, state, buttons, therapyBadge);
         }
+        card.dataset.medId = med.id;
+        if (this.isDueHighlighted(med)) card.classList.add('due-highlight');
         return card;
     },
 
