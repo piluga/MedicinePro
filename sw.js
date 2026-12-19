@@ -2,7 +2,7 @@
 // questo nome a ogni modifica di js/*.js, index.html o style.css: basta pubblicare.
 // Incrementalo solo se cambi l'elenco delle risorse precaricate qui sotto
 // (per esempio se aggiungi o rinomini un file in js/).
-const CACHE_NAME = 'medicinepro-cache-v36';
+const CACHE_NAME = 'medicinepro-cache-v37';
 
 // Tempo massimo di attesa della rete per i file locali prima di usare la cache
 const NETWORK_TIMEOUT_MS = 4000;
@@ -194,51 +194,98 @@ self.addEventListener('fetch', event => {
 // ==========================================
 // Il segnale che arriva dal servizio (worker/) è vuoto: il testo si compone qui,
 // leggendo il piano che js/push.js ha salvato sul telefono.
-const LATE_MS = 4 * 3600 * 1000; // un avviso più vecchio di così non si mostra più
+// Ogni notifica riguarda UNA persona e UN orario: i suoi pulsanti agiscono solo su quei farmaci.
+const LATE_MS = 4 * 3600 * 1000;   // un avviso più vecchio di così non si mostra più
+const SNOOZE_MS = 15 * 60 * 1000;  // durata di "Rimanda"
 
-// Legge (e se richiesto cancella) un valore dal database usato da idb-keyval nell'app
-function readStored(key, remove = false) {
+// Apre il database usato da idb-keyval nell'app ed esegue work(store) in un'unica transazione
+function withStore(work) {
     return new Promise((resolve, reject) => {
         const open = indexedDB.open('keyval-store');
         // Stesso archivio creato da idb-keyval: altrimenti l'app lo troverebbe incompleto
         open.onupgradeneeded = () => open.result.createObjectStore('keyval');
         open.onerror = () => reject(open.error);
         open.onsuccess = () => {
-            const tx = open.result.transaction('keyval', remove ? 'readwrite' : 'readonly');
-            const store = tx.objectStore('keyval');
-            const get = store.get(key);
-            if (remove) store.delete(key);
-            tx.oncomplete = () => { open.result.close(); resolve(get.result); };
+            const tx = open.result.transaction('keyval', 'readwrite');
+            let result;
+            tx.oncomplete = () => { open.result.close(); resolve(result); };
             tx.onabort = () => { open.result.close(); reject(tx.error); };
+            work(tx.objectStore('keyval'), value => { result = value; });
         };
     });
 }
+
+// Dati per la notifica; la richiesta di prova vale una volta sola
+function readPushData() {
+    return withStore((store, done) => {
+        const plan = store.get('PushPlan'), shown = store.get('PushShown'), test = store.get('PushTest');
+        test.onsuccess = () => {
+            store.delete('PushTest');
+            done({ plan: plan.result, shown: shown.result || [], testAt: test.result });
+        };
+    });
+}
+
+// Ricorda gli avvisi già mostrati, così quello successivo non li ripete
+function rememberShown(keys, now) {
+    return withStore(store => {
+        const get = store.get('PushShown');
+        get.onsuccess = () => {
+            const recent = (get.result || []).filter(s => s.when > now - 2 * LATE_MS);
+            store.put([...recent, ...keys.map(key => ({ key, when: now }))], 'PushShown');
+        };
+    });
+}
+
+const sameDose = (item, e) => item.medId === e.medId && item.profileId === e.profileId && item.day === localDay(e.at);
 
 // Pulsante "Preso": toglie i farmaci dal piano (niente altri avvisi) e li annota in PushTaken.
 // I dati dell'app non si toccano da qui: un'app rimasta aperta li sovrascriverebbe.
 // Sarà js/push.js (applyPushTaken) a registrarli.
 function recordTaken(items) {
-    return new Promise((resolve, reject) => {
-        const open = indexedDB.open('keyval-store');
-        open.onupgradeneeded = () => open.result.createObjectStore('keyval');
-        open.onerror = () => reject(open.error);
-        open.onsuccess = () => {
-            const tx = open.result.transaction('keyval', 'readwrite');
-            const store = tx.objectStore('keyval');
-            const plan = store.get('PushPlan');
-            const queue = store.get('PushTaken');
-            queue.onsuccess = () => {
-                store.put([...(queue.result || []), ...items], 'PushTaken');
-                if (plan.result) {
-                    const entries = plan.result.entries.filter(e =>
-                        !items.some(i => i.medId === e.medId && i.profileId === e.profileId && i.day === localDay(e.at)));
-                    store.put({ ...plan.result, entries }, 'PushPlan');
-                }
-            };
-            tx.oncomplete = () => { open.result.close(); resolve(); };
-            tx.onabort = () => { open.result.close(); reject(tx.error); };
+    return withStore(store => {
+        const plan = store.get('PushPlan'), queue = store.get('PushTaken');
+        queue.onsuccess = () => {
+            const taken = items.map(({ profileId, medId, day }) => ({ profileId, medId, day }));
+            store.put([...(queue.result || []), ...taken], 'PushTaken');
+            if (plan.result) {
+                const entries = plan.result.entries.filter(e => !items.some(i => sameDose(i, e)));
+                store.put({ ...plan.result, entries }, 'PushPlan');
+            }
         };
     });
+}
+
+// Pulsante "Rimanda": sposta l'avviso nel piano e lo annota in PushSnoozed,
+// che js/push.js usa quando ricalcola il piano
+function recordSnooze(items, until) {
+    return withStore(store => {
+        const plan = store.get('PushPlan'), list = store.get('PushSnoozed');
+        list.onsuccess = () => {
+            const others = (list.result || []).filter(s => !items.some(i => sameDose(i, s)));
+            const moved = [];
+            const entries = ((plan.result && plan.result.entries) || []).map(e => {
+                if (!items.some(i => sameDose(i, e))) return e;
+                const entry = { ...e, until };
+                moved.push(entry);
+                return entry;
+            });
+            store.put([...others, ...moved], 'PushSnoozed');
+            if (plan.result) store.put({ ...plan.result, entries }, 'PushPlan');
+        };
+    });
+}
+
+// Chiede al servizio un nuovo segnale all'orario indicato
+async function requestSnooze(server, at) {
+    const sub = await self.registration.pushManager.getSubscription();
+    if (!server || !sub) throw new Error('Notifiche non attive');
+    const res = await fetch(server.replace(/\/+$/, '') + '/push/snooze', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ endpoint: sub.endpoint, at })
+    });
+    if (!res.ok) throw new Error('Il servizio ha risposto ' + res.status);
 }
 
 // Giorno locale YYYY-MM-DD, come getLocalDateString nell'app
@@ -247,87 +294,121 @@ function localDay(ms) {
     return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 }
 
-function describePush(plan, testAt, now) {
+// Restituisce l'elenco delle notifiche da mostrare (sempre almeno una:
+// se il segnale resta "muto" il telefono revoca il permesso)
+function describePush(plan, testAt, now, shown = []) {
     if (testAt && now - testAt < 2 * 60 * 1000) {
-        return { title: 'Notifica di prova', body: 'Le notifiche di MedicinePro funzionano.', tag: 'medicinepro-test' };
+        return [{ title: 'Notifica di prova', body: 'Le notifiche di MedicinePro funzionano.', tag: 'medicinepro-test' }];
     }
-    const due = ((plan && plan.entries) || []).filter(e => e.at <= now + 60 * 1000 && e.at >= now - LATE_MS);
-    if (due.length > 0) {
-        let body;
-        if (plan.showNames) {
-            const several = new Set(plan.entries.map(e => e.profile)).size > 1;
-            body = due.map(e => (several ? e.profile + ': ' : '') + e.med + (e.dose ? ' (' + e.dose + ')' : '')).join('\n');
-        } else {
-            body = due.length === 1 ? 'Hai 1 farmaco da prendere.' : `Hai ${due.length} farmaci da prendere.`;
-        }
-        const items = due.map(e => ({ profileId: e.profileId, medId: e.medId, day: localDay(e.at) }));
-        // Un piano salvato da una versione precedente non ha gli identificativi: niente pulsante
-        const actions = items.every(i => i.medId) ? [{ action: 'preso', title: due.length === 1 ? 'Preso' : 'Tutti presi' }] : [];
-        return { title: 'È ora dei farmaci', body, tag: 'medicinepro-due', items, actions };
+    const entries = (plan && plan.entries) || [];
+    const when = e => e.until || e.at;
+    const keyOf = e => [e.profileId, e.medId, when(e)].join('|');
+    const already = new Set(shown.map(s => s.key));
+
+    // Un gruppo per ogni persona e orario, solo con i farmaci non ancora notificati
+    const groups = new Map();
+    entries.filter(e => when(e) <= now + 60 * 1000 && when(e) >= now - LATE_MS && !already.has(keyOf(e))).forEach(e => {
+        const id = [e.profileId || e.profile, e.at, when(e)].join('-');
+        groups.set(id, [...(groups.get(id) || []), e]);
+    });
+
+    if (groups.size > 0) {
+        const severalPeople = new Set(entries.map(e => e.profileId || e.profile)).size > 1;
+        return [...groups].map(([id, due]) => {
+            const time = new Date(due[0].at);
+            const clock = String(time.getHours()).padStart(2, '0') + ':' + String(time.getMinutes()).padStart(2, '0');
+            const actions = [];
+            // Un piano salvato da una versione precedente non ha questi dati: niente pulsanti
+            if (due.every(e => e.medId)) {
+                actions.push({ action: 'preso', title: due.length === 1 ? 'Preso' : 'Tutti presi' });
+                if (plan.server) actions.push({ action: 'rimanda', title: 'Rimanda 15 min' });
+            }
+            return {
+                title: 'Farmaci delle ore ' + clock + (severalPeople && plan.showNames ? ' · ' + due[0].profile : ''),
+                body: plan.showNames
+                    ? due.map(e => e.med + (e.dose ? ' (' + e.dose + ')' : '')).join('\n')
+                    : (due.length === 1 ? 'Hai 1 farmaco da prendere.' : `Hai ${due.length} farmaci da prendere.`),
+                tag: 'medicinepro-due-' + id,
+                keys: due.map(keyOf),
+                items: due.map(e => ({ profileId: e.profileId, medId: e.medId, day: localDay(e.at) })),
+                actions,
+                server: plan.server
+            };
+        });
     }
     if (plan && plan.renewAt && now >= plan.renewAt - 60 * 1000) {
-        return { title: 'Apri MedicinePro', body: "Non apri l'app da un mese: aprila per continuare a ricevere i promemoria.", tag: 'medicinepro-due' };
+        return [{ title: 'Apri MedicinePro', body: "Non apri l'app da un mese: aprila per continuare a ricevere i promemoria.", tag: 'medicinepro-info' }];
     }
-    // Una notifica va mostrata comunque: se il segnale resta "muto" il telefono revoca il permesso
-    return { title: 'MedicinePro', body: 'Nessun farmaco da segnare adesso.', tag: 'medicinepro-due' };
+    return [{ title: 'MedicinePro', body: 'Nessun nuovo farmaco da segnare.', tag: 'medicinepro-info' }];
+}
+
+function showMessage(message) {
+    return self.registration.showNotification(message.title, {
+        body: message.body,
+        tag: message.tag,
+        renotify: true,
+        icon: './icons/icon-192.png',
+        badge: './icons/badge-96.png', // simbolo nella barra di stato Android (sagoma bianca)
+        lang: 'it',
+        data: { items: message.items, message },
+        actions: message.actions || [] // iPhone non mostra pulsanti nelle notifiche web
+    });
 }
 
 self.addEventListener('push', event => {
     event.waitUntil((async () => {
-        let message;
+        const now = Date.now();
+        let messages;
         try {
-            const testAt = await readStored('PushTest', true);
-            message = describePush(await readStored('PushPlan'), testAt, Date.now());
+            const { plan, shown, testAt } = await readPushData();
+            messages = describePush(plan, testAt, now, shown);
         } catch (err) {
             // Dati illeggibili: meglio un avviso generico che nessun avviso
-            message = { title: 'È ora dei farmaci', body: "Apri l'app per vedere cosa prendere.", tag: 'medicinepro-due' };
+            messages = [{ title: 'È ora dei farmaci', body: "Apri l'app per vedere cosa prendere.", tag: 'medicinepro-info' }];
         }
-        await self.registration.showNotification(message.title, {
-            body: message.body,
-            tag: message.tag,
-            renotify: true,
-            icon: './icons/icon-192.png',
-            badge: './icons/badge-96.png', // simbolo nella barra di stato Android (sagoma bianca)
-            lang: 'it',
-            // La prova apre solo l'app, gli altri avvisi portano ai farmaci da prendere
-            data: { due: message.tag === 'medicinepro-due', items: message.items },
-            actions: message.actions || [] // iPhone non mostra pulsanti nelle notifiche web
-        });
+        await Promise.all(messages.map(showMessage));
+        const keys = messages.flatMap(m => m.keys || []);
+        if (keys.length > 0) await rememberShown(keys, now);
     })());
 });
 
 self.addEventListener('notificationclick', event => {
     event.notification.close();
     event.waitUntil((async () => {
-        const data = event.notification.data || {};
-        const due = !!data.due;
+        const { items, message } = event.notification.data || {};
         // Solo le finestre di MedicinePro: sullo stesso dominio possono esserci altre app
         const windows = (await self.clients.matchAll({ type: 'window', includeUncontrolled: true }))
             .filter(w => w.url.startsWith(self.registration.scope));
 
         if (event.action === 'preso') {
             try {
-                await recordTaken(data.items);
+                await recordTaken(items);
                 windows.forEach(w => w.postMessage({ type: 'preso' }));
             } catch (err) {
-                // Mai lasciar credere che sia stato registrato
-                await self.registration.showNotification('Non registrato', {
-                    body: "Non è stato possibile segnare i farmaci come presi: tocca qui e segnali nell'app.",
-                    tag: 'medicinepro-due',
-                    icon: './icons/icon-192.png',
-                    badge: './icons/badge-96.png',
-                    lang: 'it',
-                    data: { due: true }
-                });
+                // Mai lasciar credere che sia stato registrato: la notifica torna con i suoi pulsanti
+                await showMessage({ ...message, title: 'Non registrato', body: "Non è stato possibile segnare come preso. Riprova o segnalo nell'app." });
+            }
+            return;
+        }
+
+        if (event.action === 'rimanda') {
+            try {
+                const until = Date.now() + SNOOZE_MS;
+                await requestSnooze(message.server, until);
+                await recordSnooze(items, until);
+                windows.forEach(w => w.postMessage({ type: 'rimandato' }));
+            } catch (err) {
+                await showMessage({ ...message, title: 'Non rimandato', body: 'Serve la connessione internet. I farmaci sono ancora da prendere.' });
             }
             return;
         }
 
         const open = windows[0];
         if (open) {
-            if (due) open.postMessage({ type: 'da-prendere' });
+            if (items) open.postMessage({ type: 'da-prendere', items });
             return open.focus();
         }
-        return self.clients.openWindow(due ? './index.html#da-prendere' : './index.html');
+        // Dopo # l'indirizzo resta sul telefono: contiene solo identificativi interni
+        return self.clients.openWindow('./index.html' + (items ? '#da-prendere=' + encodeURIComponent(JSON.stringify(items)) : ''));
     })());
 });

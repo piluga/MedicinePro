@@ -50,12 +50,13 @@ Object.assign(app, {
         // Ultimo avviso: se l'app non viene aperta per un mese, ricorda di riaprirla
         const renewAt = entries.length
             ? new Date(now.getFullYear(), now.getMonth(), now.getDate() + this.PUSH_DAYS, 9, 0).getTime() : null;
-        return { entries, renewAt, showNames: !!this.getPushState().showNames };
+        // server: serve a sw.js per il pulsante "Rimanda"
+        return { entries, renewAt, showNames: !!this.getPushState().showNames, server: PUSH_SERVER_URL };
     },
 
     pushTimes(plan, now = Date.now()) {
         // 3 minuti di margine: un avviso di questo istante non va perso se si salva proprio ora
-        const times = plan.entries.map(e => e.at);
+        const times = plan.entries.map(e => e.until || e.at);
         if (plan.renewAt) times.push(plan.renewAt);
         return [...new Set(times)].filter(t => t > now - 3 * 60 * 1000);
     },
@@ -135,6 +136,7 @@ Object.assign(app, {
     async syncPush() {
         if (!PUSH_SERVER_URL || !this.getPushState().enabled) return;
         const plan = this.buildPushPlan();
+        const snoozed = await this.mergeSnoozed(plan);
         await idbKeyval.set('PushPlan', plan);
         await this.closeDoneNotifications(plan);
 
@@ -142,16 +144,50 @@ Object.assign(app, {
         const sub = await this.getPushSubscription(true);
         const times = this.pushTimes(plan);
         const signature = sub.endpoint + '|' + times.join();
-        if (signature === this.getPushState().synced) return;
+        // Con avvisi rimandati si invia sempre: "Rimanda" ha cambiato gli orari sul servizio
+        if (!snoozed && signature === this.getPushState().synced) return;
         await this.pushRequest('/push/sync', { endpoint: sub.endpoint, times });
         this.setPushState({ synced: signature, failed: false });
     },
 
     // Farmaci tutti segnati: toglie l'avviso rimasto nella tendina
     async closeDoneNotifications(plan) {
-        if (plan.entries.some(e => e.at <= Date.now())) return;
+        const today = this.getLocalDateString();
         const reg = await navigator.serviceWorker.ready;
-        (await reg.getNotifications({ tag: 'medicinepro-due' })).forEach(n => n.close());
+        (await reg.getNotifications()).forEach(n => {
+            const items = n.data && n.data.items;
+            // Dopo mezzanotte l'avviso di ieri sera resta: si può ancora toccare "Preso"
+            if (!items || items.some(i => i.day !== today)) return;
+            const pending = items.some(i => plan.entries.some(e => e.profileId === i.profileId && e.medId === i.medId &&
+                this.getLocalDateString(new Date(e.at)) === i.day));
+            if (!pending) n.close();
+        });
+    },
+
+    // Riporta nel piano appena calcolato gli avvisi spostati con "Rimanda" (PushSnoozed, scritto da sw.js)
+    // ed elimina quelli superati. Restituisce true se ce n'erano.
+    async mergeSnoozed(plan) {
+        const list = await idbKeyval.get('PushSnoozed');
+        if (!list || list.length === 0) return false;
+        const today = this.getLocalDateString();
+        const expired = new Set();
+        list.forEach(s => {
+            const same = e => e.profileId === s.profileId && e.medId === s.medId && e.at === s.at;
+            const entry = plan.entries.find(same);
+            const day = this.getLocalDateString(new Date(s.at));
+            if (s.until > Date.now() - 4 * 3600 * 1000) {
+                if (entry) { entry.until = s.until; return; }
+                // Rimandato a cavallo della mezzanotte: il piano di oggi non comprende più ieri
+                const profile = this.data.profiles.find(p => p.id === s.profileId);
+                const med = profile && profile.meds.find(m => m.id === s.medId);
+                if (day < today && med && !(med.history && med.history[day])) { plan.entries.push(s); return; }
+            }
+            expired.add(JSON.stringify(s)); // preso, sospeso, eliminato, orario cambiato o troppo vecchio
+        });
+        if (expired.size > 0) {
+            await idbKeyval.update('PushSnoozed', l => (l || []).filter(s => !expired.has(JSON.stringify(s))));
+        }
+        return true;
     },
 
     // Chiamata a ogni salvataggio e apertura. Una sola sincronizzazione alla volta:
@@ -223,22 +259,19 @@ Object.assign(app, {
             !med.taken && this.isScheduledOn(med, today);
     },
 
-    openDueMeds() {
+    // items: i farmaci della notifica toccata, [{ profileId, medId, day }]
+    openDueMeds(items) {
         // Finestra aperta (es. modifica di un farmaco): cambiare profilo sotto farebbe perdere il lavoro
         const passive = ['modal-new-day', 'modal-app-updated', 'modal-alert'];
         if ([...document.querySelectorAll('[id^="modal-"]:not(.hidden)')].some(m => !passive.includes(m.id))) return;
+        if (!Array.isArray(items) || items.length === 0) return;
 
-        const due = this.buildPushPlan().entries.filter(e => e.at <= Date.now() + 60 * 1000);
-        if (due.length === 0) return; // già segnati: l'app si apre normalmente
-
-        this.dueHighlight = { day: this.getLocalDateString(), ids: due.map(e => e.medId) };
-        // Conta l'orario più recente, cioè quello che ha fatto partire la notifica
-        const last = due[due.length - 1].at;
-        const profileIds = [...new Set(due.filter(e => e.at === last).map(e => e.profileId))];
+        const profile = this.data.profiles.find(p => p.id === items[0].profileId);
+        if (!profile) return;
+        const today = this.getLocalDateString();
+        this.dueHighlight = { day: today, ids: items.filter(i => i.day === today).map(i => i.medId) };
         this.goHome();
-        // Più persone alla stessa ora: resta la Home con i loro profili evidenziati
-        if (profileIds.length === 1) this.openProfile(profileIds[0]);
-        else window.scrollTo(0, 0);
+        this.openProfile(profile.id);
     },
 
     // All'apertura del profilo: apre le fasce dei farmaci evidenziati e scorre fino all'ultimo in ordine di orario
@@ -295,9 +328,11 @@ Object.assign(app, {
 
     // App aperta da chiusa toccando la notifica (indirizzo usato da sw.js)
     checkDueLink() {
-        if (location.hash !== '#da-prendere') return;
+        if (!location.hash.startsWith('#da-prendere')) return;
+        let items = null;
+        try { items = JSON.parse(decodeURIComponent(location.hash.split('=')[1])); } catch (e) { /* link senza farmaci */ }
         history.replaceState(null, '', location.pathname + location.search);
-        this.openDueMeds();
+        this.openDueMeds(items);
     },
 
     initPush() {
@@ -307,8 +342,9 @@ Object.assign(app, {
             // App già aperta: il tocco arriva come messaggio da sw.js
             navigator.serviceWorker.addEventListener('message', e => {
                 if (!e.data) return;
-                if (e.data.type === 'da-prendere') this.openDueMeds();
+                if (e.data.type === 'da-prendere') this.openDueMeds(e.data.items);
                 if (e.data.type === 'preso') this.applyPushTaken();
+                if (e.data.type === 'rimandato') this.requestPushSync(0);
             });
         }
         this.renderPushSettings();
