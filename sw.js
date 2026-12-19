@@ -2,7 +2,7 @@
 // questo nome a ogni modifica di js/*.js, index.html o style.css: basta pubblicare.
 // Incrementalo solo se cambi l'elenco delle risorse precaricate qui sotto
 // (per esempio se aggiungi o rinomini un file in js/).
-const CACHE_NAME = 'medicinepro-cache-v33';
+const CACHE_NAME = 'medicinepro-cache-v34';
 
 // Tempo massimo di attesa della rete per i file locali prima di usare la cache
 const NETWORK_TIMEOUT_MS = 4000;
@@ -33,6 +33,7 @@ const localUrls = [
     './icons/icon-192.png',
     './icons/icon-512.png',
     './icons/icon-maskable-512.png',
+    './icons/badge-96.png',
     './icons/apple-touch-icon.png'
 ];
 
@@ -250,6 +251,7 @@ self.addEventListener('push', event => {
             tag: message.tag,
             renotify: true,
             icon: './icons/icon-192.png',
+            badge: './icons/badge-96.png', // simbolo nella barra di stato Android (sagoma bianca)
             lang: 'it'
         });
     })());
