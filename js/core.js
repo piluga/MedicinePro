@@ -65,6 +65,7 @@ const app = {
 
         this.checkDailyReset();
         this.checkNewDay();
+        await this.applyPushTaken();
         this.renderProfiles();
 
         const usage = document.getElementById('input-med-usage');
@@ -106,6 +107,7 @@ const app = {
                 this.checkNewDay();
                 // Aggiorna la grafica al rientro dal background
                 if (this.currentProfileId) this.renderMedications();
+                this.applyPushTaken();
             }
         });
 

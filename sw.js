@@ -2,7 +2,7 @@
 // questo nome a ogni modifica di js/*.js, index.html o style.css: basta pubblicare.
 // Incrementalo solo se cambi l'elenco delle risorse precaricate qui sotto
 // (per esempio se aggiungi o rinomini un file in js/).
-const CACHE_NAME = 'medicinepro-cache-v35';
+const CACHE_NAME = 'medicinepro-cache-v36';
 
 // Tempo massimo di attesa della rete per i file locali prima di usare la cache
 const NETWORK_TIMEOUT_MS = 4000;
@@ -214,6 +214,39 @@ function readStored(key, remove = false) {
     });
 }
 
+// Pulsante "Preso": toglie i farmaci dal piano (niente altri avvisi) e li annota in PushTaken.
+// I dati dell'app non si toccano da qui: un'app rimasta aperta li sovrascriverebbe.
+// Sarà js/push.js (applyPushTaken) a registrarli.
+function recordTaken(items) {
+    return new Promise((resolve, reject) => {
+        const open = indexedDB.open('keyval-store');
+        open.onupgradeneeded = () => open.result.createObjectStore('keyval');
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+            const tx = open.result.transaction('keyval', 'readwrite');
+            const store = tx.objectStore('keyval');
+            const plan = store.get('PushPlan');
+            const queue = store.get('PushTaken');
+            queue.onsuccess = () => {
+                store.put([...(queue.result || []), ...items], 'PushTaken');
+                if (plan.result) {
+                    const entries = plan.result.entries.filter(e =>
+                        !items.some(i => i.medId === e.medId && i.profileId === e.profileId && i.day === localDay(e.at)));
+                    store.put({ ...plan.result, entries }, 'PushPlan');
+                }
+            };
+            tx.oncomplete = () => { open.result.close(); resolve(); };
+            tx.onabort = () => { open.result.close(); reject(tx.error); };
+        };
+    });
+}
+
+// Giorno locale YYYY-MM-DD, come getLocalDateString nell'app
+function localDay(ms) {
+    const d = new Date(ms);
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+
 function describePush(plan, testAt, now) {
     if (testAt && now - testAt < 2 * 60 * 1000) {
         return { title: 'Notifica di prova', body: 'Le notifiche di MedicinePro funzionano.', tag: 'medicinepro-test' };
@@ -227,7 +260,10 @@ function describePush(plan, testAt, now) {
         } else {
             body = due.length === 1 ? 'Hai 1 farmaco da prendere.' : `Hai ${due.length} farmaci da prendere.`;
         }
-        return { title: 'È ora dei farmaci', body, tag: 'medicinepro-due' };
+        const items = due.map(e => ({ profileId: e.profileId, medId: e.medId, day: localDay(e.at) }));
+        // Un piano salvato da una versione precedente non ha gli identificativi: niente pulsante
+        const actions = items.every(i => i.medId) ? [{ action: 'preso', title: due.length === 1 ? 'Preso' : 'Tutti presi' }] : [];
+        return { title: 'È ora dei farmaci', body, tag: 'medicinepro-due', items, actions };
     }
     if (plan && plan.renewAt && now >= plan.renewAt - 60 * 1000) {
         return { title: 'Apri MedicinePro', body: "Non apri l'app da un mese: aprila per continuare a ricevere i promemoria.", tag: 'medicinepro-due' };
@@ -254,7 +290,8 @@ self.addEventListener('push', event => {
             badge: './icons/badge-96.png', // simbolo nella barra di stato Android (sagoma bianca)
             lang: 'it',
             // La prova apre solo l'app, gli altri avvisi portano ai farmaci da prendere
-            data: { due: message.tag === 'medicinepro-due' }
+            data: { due: message.tag === 'medicinepro-due', items: message.items },
+            actions: message.actions || [] // iPhone non mostra pulsanti nelle notifiche web
         });
     })());
 });
@@ -262,10 +299,31 @@ self.addEventListener('push', event => {
 self.addEventListener('notificationclick', event => {
     event.notification.close();
     event.waitUntil((async () => {
-        const due = !!(event.notification.data && event.notification.data.due);
+        const data = event.notification.data || {};
+        const due = !!data.due;
         // Solo le finestre di MedicinePro: sullo stesso dominio possono esserci altre app
-        const open = (await self.clients.matchAll({ type: 'window', includeUncontrolled: true }))
-            .find(w => w.url.startsWith(self.registration.scope));
+        const windows = (await self.clients.matchAll({ type: 'window', includeUncontrolled: true }))
+            .filter(w => w.url.startsWith(self.registration.scope));
+
+        if (event.action === 'preso') {
+            try {
+                await recordTaken(data.items);
+                windows.forEach(w => w.postMessage({ type: 'preso' }));
+            } catch (err) {
+                // Mai lasciar credere che sia stato registrato
+                await self.registration.showNotification('Non registrato', {
+                    body: "Non è stato possibile segnare i farmaci come presi: tocca qui e segnali nell'app.",
+                    tag: 'medicinepro-due',
+                    icon: './icons/icon-192.png',
+                    badge: './icons/badge-96.png',
+                    lang: 'it',
+                    data: { due: true }
+                });
+            }
+            return;
+        }
+
+        const open = windows[0];
         if (open) {
             if (due) open.postMessage({ type: 'da-prendere' });
             return open.focus();

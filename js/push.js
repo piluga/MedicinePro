@@ -253,6 +253,46 @@ Object.assign(app, {
         if (card) card.scrollIntoView({ block: 'center' });
     },
 
+    // --- PULSANTE "PRESO" DELLA NOTIFICA ---
+    // Registra i farmaci annotati da sw.js in PushTaken: [{ profileId, medId, day }].
+    // Ripetere la stessa annotazione non ha effetti (né doppie assunzioni né doppie scorte).
+    async applyPushTaken() {
+        if (typeof idbKeyval === 'undefined') return;
+        try {
+            const items = await idbKeyval.get('PushTaken');
+            if (!items || items.length === 0) return;
+
+            // Prima si chiude il giorno precedente, altrimenti le spunte di oggi verrebbero azzerate
+            this.checkDailyReset();
+            this.checkNewDay();
+            const today = this.getLocalDateString();
+            items.forEach(({ profileId, medId, day }) => {
+                const profile = this.data.profiles.find(p => p.id === profileId);
+                const med = profile && profile.meds.find(m => m.id === medId);
+                if (!med) return; // eliminato nel frattempo
+                if (!med.history) med.history = {};
+                if (day === today) {
+                    med.taken = true;
+                } else if (!med.history[day]) {
+                    // Giorno già chiuso: la scorta si scala ora, su tutte le fasce dello stesso farmaco
+                    const copies = profile.meds.filter(m => (m.sharedId || m.id) === (med.sharedId || med.id));
+                    const current = Math.min(...copies.map(m => parseFloat(m.boxQty) || 0));
+                    const qty = Math.max(0, Math.round((current - this.parseDose(this.getDoseOn(med, day))) * 100) / 100);
+                    copies.forEach(m => { m.boxQty = qty; });
+                }
+                med.history[day] = true;
+            });
+
+            if (!await this.saveData()) return; // resta in lista: si riprova alla prossima apertura
+            const done = new Set(items.map(i => JSON.stringify(i)));
+            await idbKeyval.update('PushTaken', list => (list || []).filter(i => !done.has(JSON.stringify(i))));
+            if (this.currentProfileId) this.renderMedications();
+            else this.renderProfiles();
+        } catch (err) {
+            console.error('Registrazione dei farmaci presi dalla notifica:', err);
+        }
+    },
+
     // App aperta da chiusa toccando la notifica (indirizzo usato da sw.js)
     checkDueLink() {
         if (location.hash !== '#da-prendere') return;
@@ -266,7 +306,9 @@ Object.assign(app, {
         if ('serviceWorker' in navigator) {
             // App già aperta: il tocco arriva come messaggio da sw.js
             navigator.serviceWorker.addEventListener('message', e => {
-                if (e.data && e.data.type === 'da-prendere') this.openDueMeds();
+                if (!e.data) return;
+                if (e.data.type === 'da-prendere') this.openDueMeds();
+                if (e.data.type === 'preso') this.applyPushTaken();
             });
         }
         this.renderPushSettings();
