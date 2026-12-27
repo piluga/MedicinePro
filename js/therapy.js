@@ -46,24 +46,27 @@ Object.assign(app, {
         const el = document.getElementById('therapy-month-wrapper');
         if (!el) return;
 
-        let startX = 0;
+        let start = null;
 
         el.addEventListener('touchstart', e => {
-            startX = e.touches[0].clientX;
+            start = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null;
         }, { passive: true });
 
         el.addEventListener('touchend', e => {
-            const endX = e.changedTouches[0].clientX;
-            const diff = endX - startX;
+            if (!start) return;
+            const diff = e.changedTouches[0].clientX - start.x;
+            const diffY = e.changedTouches[0].clientY - start.y;
+            start = null;
 
-            if (Math.abs(diff) < 40) return;
+            // Scorrere il modulo in verticale non deve cambiare mese
+            if (!this.isHorizontalSwipe(diff, diffY, 40)) return;
 
             if (diff > 0) {
                 this.goToPrevTherapyMonth();
             } else {
                 this.goToNextTherapyMonth();
             }
-        });
+        }, { passive: true });
 
         this.therapyMonthSwipeInitialized = true;
     },

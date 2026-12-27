@@ -339,7 +339,7 @@ Object.assign(app, {
         if (!location.hash.startsWith('#da-prendere')) return;
         let items = null;
         try { items = JSON.parse(decodeURIComponent(location.hash.split('=')[1])); } catch (e) { /* link senza farmaci */ }
-        history.replaceState(null, '', location.pathname + location.search);
+        history.replaceState(history.state, '', location.pathname + location.search);
         this.openDueMeds(items);
     },
 

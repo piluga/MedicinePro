@@ -4,17 +4,8 @@
 Object.assign(app, {
     showContacts() {
         this.currentProfileId = null;
-        document.getElementById('view-profiles').classList.add('hidden');
-        document.getElementById('view-medications').classList.add('hidden');
-        document.getElementById('view-settings').classList.add('hidden');
-        document.getElementById('view-management').classList.add('hidden');
-
-        const view = document.getElementById('view-contacts');
-        view.classList.remove('hidden');
-        document.getElementById('btn-back').classList.remove('hidden');
-
+        this.showView('view-contacts');
         this.renderContacts();
-        window.scrollTo(0, 0);
     },
     // --- RUBRICA MEDICA (CONTATTI) ---
 

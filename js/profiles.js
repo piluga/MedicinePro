@@ -6,9 +6,7 @@ Object.assign(app, {
         this.currentProfileId = id;
         const profile = this.data.profiles.find(x => x.id === id);
 
-        document.getElementById('view-profiles').classList.add('hidden');
-        document.getElementById('view-medications').classList.remove('hidden');
-        document.getElementById('btn-back').classList.remove('hidden');
+        this.showView('view-medications');
 
         // Initialize expanded section based on time
         const hour = new Date().getHours();

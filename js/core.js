@@ -13,9 +13,6 @@ const app = {
     currentTherapyMonth: null,
     therapyMonthSwipeInitialized: false,
     currentEditingMed: null,
-    touchStartX: 0,
-    touchStartY: 0,
-    isSwiping: false,
     stream: null,
     newProfileAvatar: null,
     expandedSections: [],
@@ -79,18 +76,6 @@ const app = {
         this.updateDateDisplay();
         document.getElementById('btn-back').addEventListener('click', () => this.goBack());
 
-        document.addEventListener('touchstart', e => {
-            this.touchStartX = e.changedTouches[0].screenX;
-            this.touchStartY = e.changedTouches[0].screenY;
-            this.isSwiping = false;
-        }, { passive: true });
-
-        document.addEventListener('touchend', e => {
-            const touchEndX = e.changedTouches[0].screenX;
-            const touchEndY = e.changedTouches[0].screenY;
-            this.handleSwipe(touchEndX, touchEndY);
-        }, { passive: true });
-
         document.getElementById('confirm-btn-yes').addEventListener('click', () => {
             if (this.confirmCallback) {
                 this.confirmCallback();
@@ -118,6 +103,7 @@ const app = {
             }
         }, 60 * 1000);
 
+        this.initNavigation();
         this.initPush();
         this.started = true;
     },
@@ -235,41 +221,17 @@ const app = {
         loadingText.textContent = text;
         overlay.style.display = show ? 'flex' : 'none';
     },
-    // --- NAVIGATION ---
+    // --- SCHERMATE (passaggio e gesto indietro in navigation.js) ---
 
-    goBack() {
-        this.goHome();
-    },
     goHome() {
         this.currentProfileId = null;
-
-        // 1. Mostra la Home
-        document.getElementById('view-profiles').classList.remove('hidden');
-
-        // 2. Nascondi TUTTE le altre viste (inclusa la nuova view-management)
-        document.getElementById('view-medications').classList.add('hidden');
-        document.getElementById('view-settings').classList.add('hidden');
-        document.getElementById('view-management').classList.add('hidden'); // <--- QUESTA RIGA MANCAVA
-        document.getElementById('view-contacts').classList.add('hidden');
-
-        // 3. Nascondi il tasto indietro
-        document.getElementById('btn-back').classList.add('hidden');
-
-        // 4. Aggiorna la lista profili e il tasto "Al Banco"
+        this.showView('view-profiles');
+        // Aggiorna la lista profili e il tasto "Al Banco"
         this.renderProfiles();
     },
     showSettings() {
         this.currentProfileId = null;
-
-        document.getElementById('view-profiles').classList.add('hidden');
-        document.getElementById('view-medications').classList.add('hidden');
-        document.getElementById('view-management').classList.add('hidden');
-        document.getElementById('view-contacts').classList.add('hidden');
-
-        const settingsView = document.getElementById('view-settings');
-        settingsView.classList.remove('hidden');
-
-        document.getElementById('btn-back').classList.remove('hidden');
+        this.showView('view-settings');
 
         // Caricamento valori
         document.getElementById('input-settings-apikey').value = this.data.apiKey || "";
@@ -284,29 +246,13 @@ const app = {
         // Scanner: preferisci sempre l'OCR gratuito, anche se è configurata una chiave Gemini
         document.getElementById('pref-prefer-ocr').checked = !!prefs.preferOcr;
         this.renderPushSettings();
-        // ----------------------------
-
-        window.scrollTo(0, 0);
     },
     showManagement() {
         this.currentProfileId = null;
-
-        // Nascondi tutto il resto
-        document.getElementById('view-profiles').classList.add('hidden');
-        document.getElementById('view-medications').classList.add('hidden');
-        document.getElementById('view-settings').classList.add('hidden');
-        document.getElementById('view-contacts').classList.add('hidden');
-
-        // Mostra Gestione
-        const mgmtView = document.getElementById('view-management');
-        mgmtView.classList.remove('hidden');
-
-        document.getElementById('btn-back').classList.remove('hidden');
+        this.showView('view-management');
 
         // Aggiorna lo stato del pulsante spesa (colori testo)
         this.updateShoppingBtnState();
-
-        window.scrollTo(0, 0);
     },
     goToSettingsFromModal() {
         this.closeModal('modal-no-api');
@@ -527,47 +473,6 @@ const app = {
         document.getElementById(id).classList.add('hidden');
         if (id === 'modal-med') {
             document.getElementById('input-med-edit-id').value = '';
-        }
-    },
-    handleSwipe(endX, endY) {
-        if (!this.currentProfileId) return;
-        if (!document.getElementById('view-settings').classList.contains('hidden')) return;
-        if (document.querySelector('.modal-overlay:not(.hidden)')) return;
-
-        const diffX = endX - this.touchStartX;
-        const diffY = endY - this.touchStartY;
-
-        // Prevenzione scroll verticale interpretato come swipe
-        if (Math.abs(diffY) > Math.abs(diffX)) return;
-
-        // Soglia minima movimento
-        if (Math.abs(diffX) < 60) return;
-
-        const edgeThreshold = 40; // Pixel dal bordo per attivare la gesture "Indietro"
-        const isLeftEdge = this.touchStartX < edgeThreshold;
-        const isRightEdge = this.touchStartX > (window.innerWidth - edgeThreshold);
-
-        // --- GESTURE 1: SWIPE DAI BORDI (TORNA ALLA HOME) ---
-        // Bordo SX verso DX  oppure  Bordo DX verso SX
-        if ((isLeftEdge && diffX > 0) || (isRightEdge && diffX < 0)) {
-            this.goHome();
-            return; // Blocca qui per non scatenare il cambio profilo
-        }
-
-        // --- GESTURE 2: SWIPE CENTRALE (CAMBIO PROFILO) ---
-        // Solo se NON siamo partiti dai bordi
-        if (!isLeftEdge && !isRightEdge) {
-            const currentIndex = this.data.profiles.findIndex(p => p.id === this.currentProfileId);
-
-            if (diffX > 0) {
-                if (currentIndex > 0) {
-                    this.openProfile(this.data.profiles[currentIndex - 1].id);
-                }
-            }
-
-            if (diffX < 0 && currentIndex < this.data.profiles.length - 1) {
-                this.openProfile(this.data.profiles[currentIndex + 1].id);
-            }
         }
     },
     // Variabile temporanea per memorizzare cosa stiamo ricevendo
