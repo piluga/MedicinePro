@@ -724,23 +724,7 @@
                 <div class="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-6 relative max-h-[90vh] overflow-y-auto">
                     <h3 class="text-xl font-bold text-slate-800 mb-1">Modifica Giorno</h3>
                     <p id="day-detail-date" class="text-sm text-slate-500 font-semibold mb-5 uppercase tracking-wide"></p>
-                    <p class="text-xs text-slate-400 mb-3">Personalizza orario e momento per questa data:</p>
-                    <div class="mb-5 bg-slate-50 p-3 rounded-xl border border-slate-100">
-                        <label class="block text-[10px] font-bold text-slate-500 uppercase mb-2">
-                            <i class="fa-solid fa-clock text-blue-500 mr-1"></i> Orario Specifico
-                        </label>
-                        <div class="flex gap-2">
-                            <input type="time"
-                                   id="day-detail-time"
-                                   class="flex-1 h-10 px-3 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none text-slate-700 font-bold bg-white text-center shadow-sm text-sm">
-                            <button onclick="document.getElementById('day-detail-time').value = ''" class="w-10 h-10 rounded-lg border border-slate-200 bg-white text-slate-400 hover:text-red-500 hover:bg-red-50 flex items-center justify-center transition-colors shadow-sm" title="Rimuovi orario">
-                                <i class="fa-solid fa-trash-can text-xs"></i>
-                            </button>
-                        </div>
-                        <p class="text-[9px] text-slate-400 mt-2 leading-tight">
-                            Se inserito, questo orario sostituirà quello standard solo per oggi.
-                        </p>
-                    </div>
+                    <p class="text-xs text-slate-400 mb-3">Personalizza dose, fasce e orari per questa data:</p>
                     <div class="mb-5 bg-slate-50 p-3 rounded-xl border border-slate-100">
                         <label for="day-detail-dose" class="block text-[10px] font-bold text-slate-500 uppercase mb-2">
                             <i class="fa-solid fa-pills text-amber-500 mr-1"></i> Dose del Giorno
@@ -757,15 +741,28 @@
                         <p id="day-detail-dose-hint" class="text-[9px] text-slate-400 mt-2 leading-tight"></p>
                     </div>
                     <div class="space-y-3 mb-6">
-                        <button onclick="app.toggleDayDetailTime('Mattina')" class="detail-time-btn w-full p-3 border border-slate-200 rounded-xl outline-none text-sm transition-all" data-val="Mattina">
-                            <i class="fa-solid fa-sun mr-3 text-orange-500"></i> Mattina
-                        </button>
-                        <button onclick="app.toggleDayDetailTime('Pomeriggio')" class="detail-time-btn w-full p-3 border border-slate-200 rounded-xl outline-none text-sm transition-all" data-val="Pomeriggio">
-                            <i class="fa-solid fa-cloud-sun mr-3 text-yellow-500"></i> Pomeriggio
-                        </button>
-                        <button onclick="app.toggleDayDetailTime('Sera')" class="detail-time-btn w-full p-3 border border-slate-200 rounded-xl outline-none text-sm transition-all" data-val="Sera">
-                            <i class="fa-solid fa-moon mr-3 text-indigo-500"></i> Sera
-                        </button>
+                        <div class="flex gap-2">
+                            <button onclick="app.toggleDayDetailTime('Mattina')" class="detail-time-btn flex-1 min-w-0 p-3 border border-slate-200 rounded-xl outline-none text-sm transition-all" data-val="Mattina">
+                                <i class="fa-solid fa-sun text-orange-500 mr-3"></i> Mattina
+                            </button>
+                            <input type="time" id="day-slot-time-Mattina" aria-label="Orario Mattina di questo giorno" class="hidden w-28 h-10 px-2 border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-slate-700 font-bold bg-white text-center text-sm">
+                        </div>
+                        <div class="flex gap-2">
+                            <button onclick="app.toggleDayDetailTime('Pomeriggio')" class="detail-time-btn flex-1 min-w-0 p-3 border border-slate-200 rounded-xl outline-none text-sm transition-all" data-val="Pomeriggio">
+                                <i class="fa-solid fa-cloud-sun text-yellow-500 mr-3"></i> Pomeriggio
+                            </button>
+                            <input type="time" id="day-slot-time-Pomeriggio" aria-label="Orario Pomeriggio di questo giorno" class="hidden w-28 h-10 px-2 border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-slate-700 font-bold bg-white text-center text-sm">
+                        </div>
+                        <div class="flex gap-2">
+                            <button onclick="app.toggleDayDetailTime('Sera')" class="detail-time-btn flex-1 min-w-0 p-3 border border-slate-200 rounded-xl outline-none text-sm transition-all" data-val="Sera">
+                                <i class="fa-solid fa-moon text-indigo-500 mr-3"></i> Sera
+                            </button>
+                            <input type="time" id="day-slot-time-Sera" aria-label="Orario Sera di questo giorno" class="hidden w-28 h-10 px-2 border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-slate-700 font-bold bg-white text-center text-sm">
+                        </div>
+                        <div class="flex items-center justify-between gap-3">
+                            <p class="text-[9px] text-slate-400 leading-tight">Un orario inserito qui vale solo per questo giorno. Vuoto = orario abituale.</p>
+                            <button onclick="app.clearDaySlotTimes()" class="shrink-0 text-[10px] font-bold text-blue-600">Orari abituali</button>
+                        </div>
                     </div>
                     <div class="flex justify-end gap-3">
                         <button onclick="app.closeModal('modal-day-detail')" class="px-4 py-2 text-slate-500 font-bold hover:bg-slate-50 rounded-lg transition-colors">Annulla</button>
@@ -908,11 +905,7 @@
                                     <input type="number" id="med-duration" min="1" oninput="app.refreshTherapyUI()" class="w-full border border-slate-200 rounded-lg p-2 text-sm focus:border-blue-500 outline-none bg-white text-center" placeholder="0">
                                 </div>
                             </div>
-                            <div class="grid grid-cols-2 gap-3 mb-1">
-                                <div>
-                                    <label class="block text-[10px] font-semibold text-slate-500 mb-1">Orario</label>
-                                    <input type="time" id="input-med-specific-time" oninput="app.updateNotifyField()" class="w-full border border-slate-200 rounded-lg p-2 text-sm focus:border-blue-500 outline-none bg-white text-center shadow-sm placeholder:text-slate-400 placeholder:font-normal">
-                                </div>
+                            <div class="mb-1">
                                 <div>
                                     <label class="block text-[10px] font-semibold text-slate-500 mb-1">Frequenza</label>
                                     <div onclick="app.openFrequencyModal()" class="w-full border border-slate-200 rounded-lg p-2 text-sm flex items-center justify-between bg-white cursor-pointer active:bg-slate-50 transition-colors shadow-sm hover:border-blue-300">
@@ -925,16 +918,6 @@
                                     <input type="hidden" id="med-frequency" value="daily">
                                 </div>
                             </div>
-                            <p class="text-[10px] text-slate-400 mt-2 ml-1 flex items-center gap-1">
-                                <i class="fa-solid fa-lock text-[9px]"></i> Blocca il farmaco prima dell'orario
-                            </p>
-                            <label class="flex items-center justify-between gap-3 mt-3 p-3 bg-white border border-slate-200 rounded-lg cursor-pointer">
-                                <span>
-                                    <span class="text-xs font-bold text-slate-700 flex items-center gap-2"><i class="fa-solid fa-bell text-blue-500"></i> Notifica</span>
-                                    <span id="med-notify-hint" class="block text-[10px] text-slate-500 mt-1"></span>
-                                </span>
-                                <input type="checkbox" id="input-med-notify" onchange="app.setNotifyField(this.checked)" class="accent-blue-600 w-5 h-5 shrink-0">
-                            </label>
                             <div class="flex justify-end mt-3 border-t border-blue-200/50 pt-2">
                                 <button onclick="app.resetTherapyDates()" class="text-[10px] font-bold text-blue-400 hover:text-blue-600 flex items-center gap-1 transition-colors uppercase tracking-wider">
                                     <i class="fa-solid fa-eraser"></i> Resetta date
@@ -972,6 +955,46 @@
                                 <button onclick="app.toggleTimeSelection('Pomeriggio', this)" class="time-btn w-full p-3 border border-slate-200 rounded-xl outline-none text-sm" data-val="Pomeriggio"><i class="fa-solid fa-cloud-sun mr-2 text-yellow-500"></i> Pom.</button>
                                 <button onclick="app.toggleTimeSelection('Sera', this)" class="time-btn w-full p-3 border border-slate-200 rounded-xl outline-none text-sm" data-val="Sera"><i class="fa-solid fa-moon mr-2 text-indigo-500"></i> Sera</button>
                                 <button onclick="app.toggleTimeSelection('Al Bisogno', this)" class="time-btn w-full p-3 border border-slate-200 rounded-xl outline-none text-sm font-bold text-slate-600" data-val="Al Bisogno"><i class="fa-solid fa-kit-medical mr-2 text-red-500"></i> Al Bisogno</button>
+                            </div>
+                            <div id="med-slots" class="hidden mt-3 p-3 bg-blue-50 border border-blue-100 rounded-2xl space-y-2">
+                                <p class="text-[10px] font-bold text-blue-700 uppercase">Orario e notifica</p>
+                                <div id="med-slot-Mattina" class="hidden flex items-center gap-2 p-2 bg-white border border-slate-200 rounded-xl">
+                                    <div class="flex-1 min-w-0">
+                                        <p class="text-xs font-bold text-slate-700 truncate"><i class="fa-solid fa-sun text-orange-500 mr-1"></i> Mattina</p>
+                                        <p id="med-slot-hint-Mattina" class="text-[10px] text-slate-500 mt-0.5"></p>
+                                    </div>
+                                    <input type="time" id="med-slot-time-Mattina" oninput="app.updateSlotRows()" aria-label="Orario Mattina" class="w-28 h-10 border border-slate-200 rounded-lg px-2 text-sm font-bold text-slate-700 text-center focus:border-blue-500 outline-none bg-white">
+                                    <label class="h-10 px-1 flex items-center gap-1.5 cursor-pointer">
+                                        <i class="fa-solid fa-bell text-blue-500 text-xs"></i>
+                                        <input type="checkbox" id="med-slot-notify-Mattina" onchange="app.setSlotNotify('Mattina', this.checked)" aria-label="Notifica Mattina" class="accent-blue-600 w-5 h-5">
+                                    </label>
+                                </div>
+                                <div id="med-slot-Pomeriggio" class="hidden flex items-center gap-2 p-2 bg-white border border-slate-200 rounded-xl">
+                                    <div class="flex-1 min-w-0">
+                                        <p class="text-xs font-bold text-slate-700 truncate"><i class="fa-solid fa-cloud-sun text-yellow-500 mr-1"></i> Pomeriggio</p>
+                                        <p id="med-slot-hint-Pomeriggio" class="text-[10px] text-slate-500 mt-0.5"></p>
+                                    </div>
+                                    <input type="time" id="med-slot-time-Pomeriggio" oninput="app.updateSlotRows()" aria-label="Orario Pomeriggio" class="w-28 h-10 border border-slate-200 rounded-lg px-2 text-sm font-bold text-slate-700 text-center focus:border-blue-500 outline-none bg-white">
+                                    <label class="h-10 px-1 flex items-center gap-1.5 cursor-pointer">
+                                        <i class="fa-solid fa-bell text-blue-500 text-xs"></i>
+                                        <input type="checkbox" id="med-slot-notify-Pomeriggio" onchange="app.setSlotNotify('Pomeriggio', this.checked)" aria-label="Notifica Pomeriggio" class="accent-blue-600 w-5 h-5">
+                                    </label>
+                                </div>
+                                <div id="med-slot-Sera" class="hidden flex items-center gap-2 p-2 bg-white border border-slate-200 rounded-xl">
+                                    <div class="flex-1 min-w-0">
+                                        <p class="text-xs font-bold text-slate-700 truncate"><i class="fa-solid fa-moon text-indigo-500 mr-1"></i> Sera</p>
+                                        <p id="med-slot-hint-Sera" class="text-[10px] text-slate-500 mt-0.5"></p>
+                                    </div>
+                                    <input type="time" id="med-slot-time-Sera" oninput="app.updateSlotRows()" aria-label="Orario Sera" class="w-28 h-10 border border-slate-200 rounded-lg px-2 text-sm font-bold text-slate-700 text-center focus:border-blue-500 outline-none bg-white">
+                                    <label class="h-10 px-1 flex items-center gap-1.5 cursor-pointer">
+                                        <i class="fa-solid fa-bell text-blue-500 text-xs"></i>
+                                        <input type="checkbox" id="med-slot-notify-Sera" onchange="app.setSlotNotify('Sera', this.checked)" aria-label="Notifica Sera" class="accent-blue-600 w-5 h-5">
+                                    </label>
+                                </div>
+                                <p id="med-slots-push-off" class="hidden text-[10px] font-bold text-amber-700">Per ricevere gli avvisi attiva le notifiche in Impostazioni.</p>
+                                <p class="text-[10px] text-slate-500">
+                                    <i class="fa-solid fa-lock text-[9px]"></i> Con un orario, il farmaco resta bloccato fino a quell'ora.
+                                </p>
                             </div>
                         </div>
                         <div>

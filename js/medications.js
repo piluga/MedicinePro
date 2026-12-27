@@ -113,8 +113,7 @@ Object.assign(app, {
         document.getElementById('input-med-type').value = '';     // Categoria (NUOVO)
         document.getElementById('input-med-dose').value = '';
         document.getElementById('input-med-usage').value = '';
-        document.getElementById('input-med-specific-time').value = '';
-        this.setNotifyField(undefined);
+        this.setSlotTimes([]);
 
         // Reset campi blister
         document.getElementById('med-blister-count').value = '';
@@ -138,12 +137,51 @@ Object.assign(app, {
         this.selectedDays = [];
         this.updateDayUI();
     },
+    // --- ORARIO E NOTIFICA DI OGNI FASCIA (righe med-slot-*) ---
+    DAY_SLOTS: ['Mattina', 'Pomeriggio', 'Sera'],
+    slotNotify: {}, // true/false = scelta esplicita, undefined = avvisa se c'è un orario
+
+    // copies: le copie del farmaco, una per fascia (vuoto = farmaco nuovo)
+    setSlotTimes(copies) {
+        this.slotNotify = {};
+        this.DAY_SLOTS.forEach(slot => {
+            const copy = copies.find(m => m.time === slot) || {};
+            document.getElementById(`med-slot-time-${slot}`).value = copy.specificTime || '';
+            this.slotNotify[slot] = copy.notify;
+        });
+        this.updateSlotRows();
+    },
+    setSlotNotify(slot, checked) {
+        this.slotNotify[slot] = checked;
+        this.updateSlotRows();
+    },
+    updateSlotRows() {
+        let anyNotify = false;
+        this.DAY_SLOTS.forEach(slot => {
+            const selected = this.selectedTimes.includes(slot);
+            const time = document.getElementById(`med-slot-time-${slot}`).value;
+            const notify = this.wantsNotification({ specificTime: time, notify: this.slotNotify[slot] });
+            document.getElementById(`med-slot-${slot}`).classList.toggle('hidden', !selected);
+            document.getElementById(`med-slot-notify-${slot}`).checked = notify;
+            document.getElementById(`med-slot-hint-${slot}`).textContent =
+                notify ? `Avviso alle ${time || this.STANDARD_TIMES[slot]}` : 'Nessun avviso';
+            if (selected && notify) anyNotify = true;
+        });
+        document.getElementById('med-slots').classList.toggle('hidden', !this.DAY_SLOTS.some(s => this.selectedTimes.includes(s)));
+        document.getElementById('med-slots-push-off').classList.toggle('hidden',
+            !(anyNotify && PUSH_SERVER_URL && !this.getPushState().enabled));
+    },
+    readSlotTimes() {
+        const slots = {};
+        this.DAY_SLOTS.forEach(slot => {
+            slots[slot] = { specificTime: document.getElementById(`med-slot-time-${slot}`).value, notify: this.slotNotify[slot] };
+        });
+        return slots;
+    },
     resetTherapyDates() {
         // 1. Svuota i campi input standard
         document.getElementById('med-start-date').value = '';
         document.getElementById('med-duration').value = '';
-        document.getElementById('input-med-specific-time').value = '';
-        this.setNotifyField(undefined);
 
         // 2. Resetta il valore della Frequenza (Database)
         document.getElementById('med-frequency').value = 'daily';
@@ -166,7 +204,7 @@ Object.assign(app, {
         // 5. Resetta la variabile interna del mese visualizzato
         this.currentTherapyMonth = null;
 
-        this.showAlert("Reset", "Date, orari e frequenza reimpostati.");
+        this.showAlert("Reset", "Date e frequenza reimpostate.");
     },
     resetStocks() {
         document.getElementById('med-box-qty').value = '';
@@ -244,8 +282,6 @@ Object.assign(app, {
             }
 
             // ... (resto della funzione invariato)
-            document.getElementById('input-med-specific-time').value = med.specificTime || "";
-            this.notifyChoice = med.notify;
             document.getElementById('med-box-qty').value = med.boxQty ?? 0;
             document.getElementById('med-min-qty').value = med.minQty ?? 0;
             this.selectFrequency(med.frequency || "daily");
@@ -255,6 +291,7 @@ Object.assign(app, {
             document.getElementById('btn-scan').classList.add('hidden');
             const relatedMeds = profile.meds.filter(m => m.sharedId === med.sharedId);
             this.selectedTimes = relatedMeds.map(m => m.time);
+            this.setSlotTimes(relatedMeds);
             this.selectedDays = Array.isArray(med.days) ? [...med.days] : [];
             this.updateTherapyStatusUI(med);
             this.renderTherapyPreview(med);
@@ -319,7 +356,6 @@ Object.assign(app, {
         const type = document.getElementById('input-med-type').value.trim(); // NUOVO: Categoria
         const dose = document.getElementById('input-med-dose').value.trim();
         const usage = document.getElementById('input-med-usage').value.trim();
-        const specificTime = document.getElementById('input-med-specific-time').value;
         const frequency = document.getElementById('med-frequency').value;
         const startDate = document.getElementById('med-start-date')?.value || null;
         const durationDays = parseInt(document.getElementById('med-duration')?.value) || null;
@@ -328,14 +364,14 @@ Object.assign(app, {
         const boxQty = parseFloat(document.getElementById('med-box-qty').value) || 0;
         const minQty = parseFloat(document.getElementById('med-min-qty').value) || 0;
         const imageToSave = this.tempMedImage;
-        const notify = this.notifyChoice;
+        const slots = this.readSlotTimes();
 
         // NUOVO: Leggi i valori dei blister
         const blisterCount = parseFloat(document.getElementById('med-blister-count').value) || 0;
         const pillsPerBlister = parseFloat(document.getElementById('med-pills-per-blister').value) || 0;
 
-        return { name, category, type, dose, usage, specificTime, frequency, startDate, durationDays, endDate,
-            boxQty, minQty, imageToSave, blisterCount, pillsPerBlister, notify };
+        return { name, category, type, dose, usage, frequency, startDate, durationDays, endDate,
+            boxQty, minQty, imageToSave, blisterCount, pillsPerBlister, slots };
     },
 
     // Controlli prima del salvataggio (mostra il messaggio e restituisce false se manca qualcosa)
@@ -370,8 +406,9 @@ Object.assign(app, {
             type: form.type,
             dose: form.dose,
             usage: form.usage,
-            specificTime: form.specificTime,
-            notify: form.notify,
+            // Orario e notifica propri della fascia ("Al Bisogno" non ne ha)
+            specificTime: '',
+            ...form.slots[time],
             startDate: form.startDate,
             durationDays: form.durationDays,
             endDate: form.endDate,
@@ -411,8 +448,9 @@ Object.assign(app, {
             m.type = form.type;
             m.dose = form.dose;
             m.usage = form.usage;
-            m.specificTime = form.specificTime;
-            m.notify = form.notify;
+            const slot = form.slots[m.time] || { specificTime: '', notify: undefined };
+            m.specificTime = slot.specificTime;
+            m.notify = slot.notify;
             m.startDate = form.startDate;
             m.durationDays = form.durationDays;
             m.endDate = form.endDate;
@@ -974,7 +1012,7 @@ Object.assign(app, {
         this.updateTimeUI();
     },
     updateTimeUI() {
-        this.updateNotifyField();
+        this.updateSlotRows();
         document.querySelectorAll('.time-btn').forEach(b => {
             const val = b.dataset.val;
             if (val) {

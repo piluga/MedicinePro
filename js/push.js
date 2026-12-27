@@ -35,27 +35,6 @@ Object.assign(app, {
         return !!(med.specificTime || (iso && med.daySpecificTimes && med.daySpecificTimes[iso]));
     },
 
-    // --- Casella "Notifica" nella scheda del farmaco ---
-    // choice: true/false = scelta esplicita, undefined = segue l'orario
-    setNotifyField(choice) {
-        this.notifyChoice = choice;
-        this.updateNotifyField();
-    },
-    updateNotifyField() {
-        const time = document.getElementById('input-med-specific-time').value;
-        const checked = typeof this.notifyChoice === 'boolean' ? this.notifyChoice : !!time;
-        document.getElementById('input-med-notify').checked = checked;
-
-        let hint = 'Nessun avviso per questo farmaco.';
-        if (checked && time) hint = `Avviso alle ${time}.`;
-        else if (checked) {
-            const times = Object.keys(this.STANDARD_TIMES).filter(t => this.selectedTimes.includes(t)).map(t => this.STANDARD_TIMES[t]);
-            hint = times.length ? `Senza orario, avviso alle ${times.join(', ')}.` : 'Scegli un orario o una fascia della giornata.';
-        }
-        if (checked && PUSH_SERVER_URL && !this.getPushState().enabled) hint += ' Prima attiva le notifiche in Impostazioni.';
-        document.getElementById('med-notify-hint').textContent = hint;
-    },
-
     // Promemoria dei prossimi giorni: un elemento per ogni dose prevista, da notificare e non ancora presa
     buildPushPlan(now = new Date()) {
         const entries = [];

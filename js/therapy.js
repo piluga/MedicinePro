@@ -80,15 +80,13 @@ Object.assign(app, {
         const options = { weekday: 'long', day: 'numeric', month: 'long' };
         document.getElementById('day-detail-date').textContent = dateObj.toLocaleDateString('it-IT', options);
 
-        // --- CARICAMENTO ORARIO GIORNALIERO (NUOVO) ---
-        const dayTimeInput = document.getElementById('day-detail-time');
-        // Se esiste la struttura dati e c'è un valore per questa data, impostalo
-        if (this.currentEditingMed.daySpecificTimes && this.currentEditingMed.daySpecificTimes[dateIso]) {
-            dayTimeInput.value = this.currentEditingMed.daySpecificTimes[dateIso];
-        } else {
-            dayTimeInput.value = ''; // Altrimenti pulisci
-        }
-        // ----------------------------------------------
+        // Orario di questo giorno, fascia per fascia (vuoto = orario abituale)
+        const copies = this.getEditingCopies();
+        this.DAY_SLOTS.forEach(slot => {
+            const copy = copies.find(m => m.time === slot);
+            document.getElementById(`day-slot-time-${slot}`).value =
+                (copy && copy.daySpecificTimes && copy.daySpecificTimes[dateIso]) || '';
+        });
 
         // --- DOSE DEL GIORNO ---
         // Vuoto = dose standard (quella scritta nel modulo, anche se non ancora salvata)
@@ -143,25 +141,40 @@ Object.assign(app, {
                 btn.classList.remove('selected');
             }
         });
+        // L'orario si può scegliere solo per le fasce attive in questo giorno e previste dal farmaco
+        const copies = this.getEditingCopies();
+        this.DAY_SLOTS.forEach(slot => {
+            document.getElementById(`day-slot-time-${slot}`).classList.toggle('hidden',
+                !(this.editingDayTimes.includes(slot) && copies.some(m => m.time === slot)));
+        });
+    },
+    // Le copie (una per fascia) del farmaco aperto in modifica
+    getEditingCopies() {
+        const med = this.currentEditingMed;
+        const profile = this.data.profiles.find(p => p.id === this.currentProfileId);
+        if (!med || !profile) return [];
+        return profile.meds.filter(m => m === med || (med.sharedId && m.sharedId === med.sharedId));
+    },
+    clearDaySlotTimes() {
+        this.DAY_SLOTS.forEach(slot => { document.getElementById(`day-slot-time-${slot}`).value = ''; });
     },
     saveDayDetail() {
         if (!this.currentEditingMed || !this.editingDayDate) return;
 
         // Assicuriamoci che gli oggetti contenitore esistano
         if (!this.currentEditingMed.specificDays) this.currentEditingMed.specificDays = {};
-        if (!this.currentEditingMed.daySpecificTimes) this.currentEditingMed.daySpecificTimes = {}; // NUOVO
 
         // 1. Salva i momenti (Mattina/Sera)
         this.currentEditingMed.specificDays[this.editingDayDate] = [...this.editingDayTimes];
 
-        // 2. Salva l'Orario Specifico (NUOVO)
-        const timeVal = document.getElementById('day-detail-time').value;
-        if (timeVal) {
-            this.currentEditingMed.daySpecificTimes[this.editingDayDate] = timeVal;
-        } else {
-            // Se l'utente ha cancellato l'orario, rimuoviamo la chiave per liberare memoria
-            delete this.currentEditingMed.daySpecificTimes[this.editingDayDate];
-        }
+        // 2. Orario del giorno: ogni fascia ha il suo, salvato nella propria copia
+        this.getEditingCopies().forEach(m => {
+            if (!m.daySpecificTimes) m.daySpecificTimes = {};
+            const input = document.getElementById(`day-slot-time-${m.time}`);
+            const timeVal = input && this.editingDayTimes.includes(m.time) ? input.value : '';
+            if (timeVal) m.daySpecificTimes[this.editingDayDate] = timeVal;
+            else delete m.daySpecificTimes[this.editingDayDate];
+        });
 
         // 3. Dose del giorno: si salva solo se diversa da quella standard
         if (!this.currentEditingMed.daySpecificDoses) this.currentEditingMed.daySpecificDoses = {};
@@ -629,7 +642,7 @@ Object.assign(app, {
 
         // --- NUOVA POSIZIONE: ALTO A SINISTRA ---
         // Se c'è un orario specifico, aggiungi l'icona nell'angolo
-        if (med.daySpecificTimes && med.daySpecificTimes[iso]) {
+        if ([med, ...this.getEditingCopies()].some(m => m.daySpecificTimes && m.daySpecificTimes[iso])) {
             const tlIcon = document.createElement('div');
             // 'absolute' la sgancia dal flusso normale
             // 'top-0.5 left-1' la posiziona nell'angolo con un po' di margine
