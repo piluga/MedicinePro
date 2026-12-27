@@ -5,7 +5,7 @@ Object.assign(app, {
     // --- GESTIONE MEDICO DI FAMIGLIA (Aggiornato con Giorni Mattina/Pom) ---
 
     openDoctorModal(profileId) {
-        this.currentProfileId = profileId;
+        this.doctorProfileId = profileId; // non currentProfileId: si è ancora nella home
         const profile = this.data.profiles.find(p => p.id === profileId);
         if (!profile) return;
 
@@ -88,7 +88,7 @@ Object.assign(app, {
         this.showModal('modal-doctor');
     },
     saveDoctorInfo() {
-        const profile = this.data.profiles.find(p => p.id === this.currentProfileId);
+        const profile = this.data.profiles.find(p => p.id === this.doctorProfileId);
         if (!profile) return;
 
         const name = document.getElementById('doc-name').value.trim();

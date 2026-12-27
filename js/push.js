@@ -140,6 +140,8 @@ Object.assign(app, {
 
     // Salva il piano sul telefono e manda gli orari al servizio (solo se sono cambiati)
     async syncPush() {
+        // Archivio non letto: un piano vuoto cancellerebbe gli avvisi già programmati
+        if (this.dataUnreadable) return;
         if (!PUSH_SERVER_URL || !this.getPushState().enabled) return;
         const plan = this.buildPushPlan();
         const snoozed = await this.mergeSnoozed(plan);

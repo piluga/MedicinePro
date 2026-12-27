@@ -39,7 +39,8 @@ Object.assign(app, {
                 // Controlla se il farmaco era previsto per quel giorno
                 const isScheduled = this.isScheduledOn(med, iso); // Usa la tua funzione esistente
 
-                if (isScheduled) {
+                // Le dosi di oggi contano solo se già prese: non sono ancora saltate
+                if (isScheduled && (i > 0 || med.history[iso])) {
                     totalScheduled++;
                     if (med.history[iso]) {
                         totalTaken++;
@@ -137,7 +138,10 @@ Object.assign(app, {
         if (!profile) return;
 
         const stats = this.calculateStats(profile);
-        if (!stats) return;
+        if (!stats) {
+            this.showAlert("Nessun dato", "Aggiungi un farmaco per vedere le statistiche.");
+            return;
+        }
 
         // Popola UI
         document.getElementById('stat-adherence-val').textContent = stats.adherencePct + '%';
@@ -266,7 +270,7 @@ Object.assign(app, {
         for (let i = 0; i < 30; i++) {
             const d = new Date(); d.setDate(today.getDate() - i);
             const iso = app.getLocalDateString(d);
-            if (this.isScheduledOn(med, iso)) {
+            if (this.isScheduledOn(med, iso) && (i > 0 || (med.history && med.history[iso]))) {
                 schedCount++;
                 if (med.history && med.history[iso]) takenCount++;
             }

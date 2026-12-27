@@ -70,13 +70,15 @@ Object.assign(app, {
         let content = `TERAPIA: ${profile.name.toUpperCase()}\n`;
         content += `Esportata il: ${new Date().toLocaleDateString('it-IT')}\n`;
         content += `--------------------------------------------------\n\n`;
-        const times = ['Mattina', 'Pomeriggio', 'Sera'];
+        const times = ['Mattina', 'Pomeriggio', 'Sera', 'Al Bisogno'];
         times.forEach(time => {
             const meds = profile.meds.filter(m => m.time === time);
             if (meds.length > 0) {
                 content += `[${time.toUpperCase()}]\n`;
                 meds.forEach(m => {
                     content += `- ${m.name}`;
+                    if (this.isSuspended(m)) content += ` (SOSPESO)`;
+                    if (m.specificTime) content += ` | Ore ${m.specificTime}`;
                     //if (m.category) content += ` (${m.category})`;
                     if (m.dose) content += ` | Dose: ${m.dose}`;
                     //if (m.usage) content += ` | Uso: ${m.usage}`;

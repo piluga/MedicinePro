@@ -106,22 +106,22 @@ Object.assign(app, {
             this.editingDayTimes = [...specificDays[dateIso]];
         } else {
             // Fallback standard
-            const isStandardActive = this.isMedicationDay(this.currentEditingMed, dateIso, true);
-            if (isStandardActive) {
-                const profile = this.data.profiles.find(p => p.id === this.currentProfileId);
-                if (profile) {
-                    const siblings = profile.meds.filter(m => m.sharedId === this.currentEditingMed.sharedId);
-                    this.editingDayTimes = siblings.map(m => m.time);
-                } else {
-                    this.editingDayTimes = [...this.selectedTimes];
-                }
-            } else {
-                this.editingDayTimes = [];
-            }
+            this.editingDayTimes = this.getStandardDayTimes(dateIso);
         }
 
         this.updateDayDetailUI();
         this.showModal('modal-day-detail');
+    },
+    // Fasce previste in una data senza eccezioni: frequenza, periodo e giorni della settimana
+    getStandardDayTimes(dateIso) {
+        const med = this.currentEditingMed;
+        const due = this.isMedicationDay(this.getTherapyDraft() || med, dateIso, true) && this.isSelectedWeekday(dateIso);
+        return due ? this.getEditingCopies().map(m => m.time) : [];
+    },
+    // Il giorno è tra quelli scelti nel modulo aperto (nessuno scelto = tutti)
+    isSelectedWeekday(dateIso) {
+        if (!this.selectedDays || this.selectedDays.length === 0) return true;
+        return this.selectedDays.includes(['Dom', 'Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab'][this.parseLocalDate(dateIso).getDay()]);
     },
     toggleDayDetailTime(time) {
         const idx = this.editingDayTimes.indexOf(time);
@@ -161,32 +161,38 @@ Object.assign(app, {
     saveDayDetail() {
         if (!this.currentEditingMed || !this.editingDayDate) return;
 
-        // Assicuriamoci che gli oggetti contenitore esistano
-        if (!this.currentEditingMed.specificDays) this.currentEditingMed.specificDays = {};
+        // Si salva subito e su tutte le fasce del farmaco: chiudere poi il modulo senza
+        // "Salva" non deve lasciare una dose diversa tra mattina e sera
+        const date = this.editingDayDate;
+        const doseVal = document.getElementById('day-detail-dose').value.trim();
+        const customDose = doseVal && doseVal !== this.getStandardDoseForDayDetail();
+        // Fasce uguali a quelle abituali = nessuna eccezione (es. si è cambiata solo la dose)
+        const key = times => [...times].sort().join();
+        const sameTimes = key(this.editingDayTimes) === key(this.getStandardDayTimes(date));
 
-        // 1. Salva i momenti (Mattina/Sera)
-        this.currentEditingMed.specificDays[this.editingDayDate] = [...this.editingDayTimes];
-
-        // 2. Orario del giorno: ogni fascia ha il suo, salvato nella propria copia
         this.getEditingCopies().forEach(m => {
+            // 1. Fasce del giorno
+            m.specificDays = { ...m.specificDays };
+            if (sameTimes) delete m.specificDays[date];
+            else m.specificDays[date] = [...this.editingDayTimes];
+
+            // 2. Orario del giorno: ogni fascia ha il suo, salvato nella propria copia
             if (!m.daySpecificTimes) m.daySpecificTimes = {};
             const input = document.getElementById(`day-slot-time-${m.time}`);
             const timeVal = input && this.editingDayTimes.includes(m.time) ? input.value : '';
-            if (timeVal) m.daySpecificTimes[this.editingDayDate] = timeVal;
-            else delete m.daySpecificTimes[this.editingDayDate];
-        });
+            if (timeVal) m.daySpecificTimes[date] = timeVal;
+            else delete m.daySpecificTimes[date];
 
-        // 3. Dose del giorno: si salva solo se diversa da quella standard
-        if (!this.currentEditingMed.daySpecificDoses) this.currentEditingMed.daySpecificDoses = {};
-        const doseVal = document.getElementById('day-detail-dose').value.trim();
-        if (doseVal && doseVal !== this.getStandardDoseForDayDetail()) {
-            this.currentEditingMed.daySpecificDoses[this.editingDayDate] = doseVal;
-        } else {
-            delete this.currentEditingMed.daySpecificDoses[this.editingDayDate];
-        }
+            // 3. Dose del giorno: si salva solo se diversa da quella standard
+            m.daySpecificDoses = { ...m.daySpecificDoses };
+            if (customDose) m.daySpecificDoses[date] = doseVal;
+            else delete m.daySpecificDoses[date];
+        });
+        this.saveData();
+        this.renderMedications();
 
         // Aggiorna vista calendario
-        this.renderTherapyMonth(this.currentEditingMed);
+        this.renderTherapyMonth(this.getTherapyDraft());
         this.closeModal('modal-day-detail');
     },
 
@@ -234,7 +240,7 @@ Object.assign(app, {
             if (diff <= 3) {
                 badge.textContent = "▶️ In scadenza";
                 badge.className = "bg-orange-100 text-orange-700 px-3 py-1 rounded-full text-xs font-bold";
-                countdown.textContent = `Scade tra ${diff} giorni`;
+                countdown.textContent = diff === 0 ? 'Ultimo giorno' : (diff === 1 ? 'Finisce domani' : `Scade tra ${diff} giorni`);
                 box.classList.add("bg-orange-50", "border-orange-200");
             } else {
                 badge.textContent = "▶️ In corso";
@@ -321,13 +327,17 @@ Object.assign(app, {
         // 2. Logica Standard
         if (!med.startDate) return true;
 
+        // I giorni prima di uno spostamento "Smemorato" seguono il calendario di allora
+        const past = !ignoreOverride && (med.pastStarts || []).find(p => dateISO < p.before);
+        const startDate = past ? past.startDate : med.startDate;
+
         // Se è fuori dal range temporale standard, è falso (a meno che non ci fosse un override positivo sopra)
         if (med.endDate && dateISO > med.endDate) return false;
-        if (dateISO < med.startDate) return false;
+        if (dateISO < startDate) return false;
 
         if (med.frequency !== "alternate") return true;
 
-        const start = this.parseLocalDate(med.startDate);
+        const start = this.parseLocalDate(startDate);
         const today = this.parseLocalDate(dateISO);
 
         const diffDays = Math.round(
@@ -428,8 +438,8 @@ Object.assign(app, {
                         };
                     } else {
                         return {
-                            active: true,
-                            activeTimes: standardTimes, // Usa le times standard
+                            active: this.isSelectedWeekday(dateISO),
+                            activeTimes: [...standardTimes], // Usa le times standard
                             index: dosesCount,
                             isFirst: dosesCount === 1,
                             isLast: dosesCount === med.durationDays,
@@ -483,7 +493,7 @@ Object.assign(app, {
                 return {
                     cls: 'orange',
                     label: '▶️ In scadenza',
-                    sub: `Scade tra ${countdown.days}g`
+                    sub: countdown.days === 0 ? 'Ultimo giorno' : (countdown.days === 1 ? 'Finisce domani' : `Scade tra ${countdown.days}g`)
                 };
             }
             return {
@@ -562,7 +572,8 @@ Object.assign(app, {
                 const el = document.createElement('div');
                 el.className = `w-9 h-9 flex-shrink-0 rounded-full flex items-center justify-center text-xs font-bold ${cls}`;
                 el.textContent = d.getDate();
-                container.appendChild(el);
+                // Nei giorni della settimana non scelti il farmaco non si prende
+                if (this.isSelectedWeekday(iso)) container.appendChild(el);
             }
 
             dayOffset++;
@@ -761,7 +772,7 @@ Object.assign(app, {
             this.currentTherapyMonth.getMonth() - 1,
             1
         );
-        this.renderTherapyMonth(this.currentEditingMed);
+        this.renderTherapyMonth(this.getTherapyDraft());
     },
     goToNextTherapyMonth() {
         this.currentTherapyMonth = new Date(
@@ -769,7 +780,7 @@ Object.assign(app, {
             this.currentTherapyMonth.getMonth() + 1,
             1
         );
-        this.renderTherapyMonth(this.currentEditingMed);
+        this.renderTherapyMonth(this.getTherapyDraft());
     },
     checkTherapyEnd(profile) {
         if (!profile) return;
@@ -784,7 +795,8 @@ Object.assign(app, {
             if (med.therapyEndedAlertShown) return;
             if (alertedSharedIds.has(med.sharedId)) return;
 
-            if (today >= med.endDate) {
+            // L'ultimo giorno ci sono ancora dosi da prendere: si avvisa dal giorno dopo
+            if (today > med.endDate) {
                 endedMeds.push(med.name);
                 alertedSharedIds.add(med.sharedId);
 
@@ -801,9 +813,8 @@ Object.assign(app, {
                 "Terapie Terminate",
                 `I seguenti farmaci hanno terminato il periodo di terapia:\n${endedMeds.join(', ')}`
             );
+            this.saveData();
         }
-
-        this.saveData();
     },
     // --- FUNZIONE SMEMORATO ---
     askShiftTherapy(sharedId) {
@@ -824,6 +835,13 @@ Object.assign(app, {
 
         profile.meds.forEach(m => {
             if (m.sharedId === sharedId && m.startDate && m.frequency === 'alternate') {
+                // Il passato non si sposta: per i giorni già trascorsi vale la vecchia partenza
+                const today = this.getLocalDateString();
+                m.pastStarts = m.pastStarts || [];
+                if (m.startDate < today && !m.pastStarts.some(p => p.before === today)) {
+                    m.pastStarts.push({ before: today, startDate: m.startDate });
+                }
+
                 // 1. Parse sicuro della data per evitare problemi di fuso orario
                 const parts = m.startDate.split('-');
                 const startObj = new Date(parts[0], parts[1] - 1, parts[2]);
@@ -834,6 +852,7 @@ Object.assign(app, {
 
                 // 3. Ricalcola automaticamente la Data di Fine in base alla durata
                 m.endDate = this.calculateEndDate(m.startDate, m.durationDays, m.frequency);
+                if (m.endDate >= today) m.therapyEndedAlertShown = false;
 
                 // 4. Se per caso lo avevi segnato come preso per errore, resettalo
                 if (m.taken) {

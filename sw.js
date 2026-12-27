@@ -2,7 +2,7 @@
 // questo nome a ogni modifica di js/*.js, index.html o style.css: basta pubblicare.
 // Incrementalo solo se cambi l'elenco delle risorse precaricate qui sotto
 // (per esempio se aggiungi o rinomini un file in js/).
-const CACHE_NAME = 'medicinepro-cache-v39';
+const CACHE_NAME = 'medicinepro-cache-v40';
 
 // Tempo massimo di attesa della rete per i file locali prima di usare la cache
 const NETWORK_TIMEOUT_MS = 4000;
@@ -86,7 +86,8 @@ self.addEventListener('activate', event => {
         const names = await caches.keys();
         await Promise.all(
             names
-                .filter(name => name !== CACHE_NAME)
+                // Solo le proprie: su piluga.github.io ci sono anche altre app con le loro cache
+                .filter(name => name.startsWith('medicinepro-cache-') && name !== CACHE_NAME)
                 .map(name => {
                     console.log('[Service Worker] Rimuovo vecchia cache:', name);
                     return caches.delete(name);

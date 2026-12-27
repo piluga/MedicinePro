@@ -76,8 +76,7 @@ const app = {
             });
         }
 
-        const options = { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' };
-        document.getElementById('current-date-display').textContent = new Date().toLocaleDateString('it-IT', options);
+        this.updateDateDisplay();
         document.getElementById('btn-back').addEventListener('click', () => this.goBack());
 
         document.addEventListener('touchstart', e => {
@@ -120,6 +119,11 @@ const app = {
         }, 60 * 1000);
 
         this.initPush();
+        this.started = true;
+    },
+    updateDateDisplay() {
+        const options = { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' };
+        document.getElementById('current-date-display').textContent = new Date().toLocaleDateString('it-IT', options);
     },
     // --- GESTIONE MODALI DI SISTEMA ---
     showAlert(title, message) {
@@ -341,16 +345,25 @@ const app = {
     // --- DATA LOGIC ---
     // Modifica 2: loadData con idbKeyval
     // MODIFICA: app.loadData (Assicurati che drugDb esista)
+    dataUnreadable: false, // true = archivio non letto: non si deve salvare nulla
+    UNREADABLE_MESSAGE: "Non è stato possibile leggere i dati salvati sul telefono. Non sono stati cancellati.\n\nControlla di avere internet, chiudi l'app e riaprila. Le modifiche fatte adesso non verrebbero salvate.",
     async loadData() {
+        this.dataUnreadable = false;
+        let stored = null;
         try {
-            let stored = null;
 
-            // 1. Prova a leggere dal database avanzato
+            // 1. Prova a leggere dal database avanzato. Un errore di lettura non significa
+            // "archivio vuoto": si riprova, poi ci si ferma senza salvare (vedi catch)
             if (window.idbKeyval) {
-                try {
-                    stored = await window.idbKeyval.get('MedicineProData');
-                } catch (dbErr) {
-                    console.warn("Lettura IDB fallita.", dbErr);
+                for (let attempt = 1; ; attempt++) {
+                    try {
+                        stored = await window.idbKeyval.get('MedicineProData');
+                        break;
+                    } catch (dbErr) {
+                        console.warn("Lettura IDB fallita.", dbErr);
+                        if (attempt === 3) throw dbErr;
+                        await new Promise(resolve => setTimeout(resolve, 300));
+                    }
                 }
             }
 
@@ -368,6 +381,8 @@ const app = {
 
             // 3. Se non c'è proprio nulla, partiamo da zero
             if (!stored) {
+                // Libreria del database non caricata (es. offline): i dati potrebbero esserci
+                if (!window.idbKeyval) throw new Error('Database non disponibile');
                 this.resetData();
                 return;
             }
@@ -423,12 +438,14 @@ const app = {
             await this.saveData();
 
         } catch (e) {
-            // MAI azzerare qui: resetData() salverebbe un archivio vuoto sopra i dati veri.
-            // Se i dati sono stati letti si usano così come sono, altrimenti si parte vuoti
-            // SENZA salvare, così al prossimo avvio si può riprovare a leggerli.
+            // MAI azzerare né salvare qui: si scriverebbe un archivio vuoto sopra i dati veri.
             console.error("Errore nel caricamento dei dati", e);
-            if (!this.data || !Array.isArray(this.data.profiles)) {
+            if (!stored) {
+                // Dati non letti: si parte vuoti con i salvataggi bloccati, finché l'app non viene riaperta
+                this.dataUnreadable = true;
                 this.data = { lastOpened: this.getLocalDateString(), profiles: [], contacts: [], drugDb: [], apiKey: "" };
+                this.showAlert("Dati non disponibili", this.UNREADABLE_MESSAGE);
+                return;
             }
             this.showAlert("Attenzione", "Si è verificato un problema nella lettura dei dati salvati. Prima di fare modifiche, esporta un backup dalle Impostazioni.");
         }
@@ -453,6 +470,11 @@ const app = {
     // Salva i dati sul telefono. Restituisce true se riuscito, false se fallito
     // (in quel caso l'utente viene avvisato).
     async saveData() {
+        // Avviso solo se l'utente sta usando l'app: i salvataggi automatici dell'avvio restano muti
+        if (this.dataUnreadable) {
+            if (this.started) this.showAlert("Dati non disponibili", this.UNREADABLE_MESSAGE);
+            return false;
+        }
         try {
             // 1. Database del browser (IndexedDB)
             if (typeof idbKeyval !== 'undefined') {

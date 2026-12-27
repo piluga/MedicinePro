@@ -104,13 +104,17 @@ Object.assign(app, {
 
         return {
             uid: uid,
-            title: `💊 ${profile.name}: ${med.name}`,
-            description: `Dose: ${med.dose || 'Standard'}\\nNote: ${med.usage || ''}\\nGenerato da MedicinePro`,
+            title: this.escapeICS(`💊 ${profile.name}: ${med.name}`),
+            description: this.escapeICS(`Dose: ${med.dose || 'Standard'}\nNote: ${med.usage || ''}\nGenerato da MedicinePro`),
             start: startDateTime,
             end: endDateTime,
             rrule: rrule,
             stamp: now.toISOString().replace(/[-:.]/g, '').slice(0, 15) + 'Z'
         };
+    },
+    // Virgole, punti e virgola e "a capo" vanno protetti: una nota su più righe rendeva il file illeggibile
+    escapeICS(text) {
+        return String(text).replace(/\\/g, '\\\\').replace(/([,;])/g, '\\$1').replace(/\r?\n/g, '\\n');
     },
     async generateICSFile(events, method) {
         let icsContent = "BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:-//MedicinePro//IT\nCALSCALE:GREGORIAN\n";
@@ -148,7 +152,8 @@ Object.assign(app, {
             icsContent += "END:VEVENT\n";
         });
 
-        icsContent += "END:VCALENDAR";
+        icsContent += "END:VCALENDAR\n";
+        icsContent = icsContent.replace(/\n/g, '\r\n'); // il formato richiede CRLF
 
         const fileName = method === 'CANCEL' ? 'Rimuovi_Terapia.ics' : 'Terapia_MedPro.ics';
         const file = new File([icsContent], fileName, { type: 'text/calendar' });
