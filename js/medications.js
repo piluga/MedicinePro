@@ -114,6 +114,7 @@ Object.assign(app, {
         document.getElementById('input-med-dose').value = '';
         document.getElementById('input-med-usage').value = '';
         document.getElementById('input-med-specific-time').value = '';
+        this.setNotifyField(undefined);
 
         // Reset campi blister
         document.getElementById('med-blister-count').value = '';
@@ -142,6 +143,7 @@ Object.assign(app, {
         document.getElementById('med-start-date').value = '';
         document.getElementById('med-duration').value = '';
         document.getElementById('input-med-specific-time').value = '';
+        this.setNotifyField(undefined);
 
         // 2. Resetta il valore della Frequenza (Database)
         document.getElementById('med-frequency').value = 'daily';
@@ -243,6 +245,7 @@ Object.assign(app, {
 
             // ... (resto della funzione invariato)
             document.getElementById('input-med-specific-time').value = med.specificTime || "";
+            this.notifyChoice = med.notify;
             document.getElementById('med-box-qty').value = med.boxQty ?? 0;
             document.getElementById('med-min-qty').value = med.minQty ?? 0;
             this.selectFrequency(med.frequency || "daily");
@@ -325,13 +328,14 @@ Object.assign(app, {
         const boxQty = parseFloat(document.getElementById('med-box-qty').value) || 0;
         const minQty = parseFloat(document.getElementById('med-min-qty').value) || 0;
         const imageToSave = this.tempMedImage;
+        const notify = this.notifyChoice;
 
         // NUOVO: Leggi i valori dei blister
         const blisterCount = parseFloat(document.getElementById('med-blister-count').value) || 0;
         const pillsPerBlister = parseFloat(document.getElementById('med-pills-per-blister').value) || 0;
 
         return { name, category, type, dose, usage, specificTime, frequency, startDate, durationDays, endDate,
-            boxQty, minQty, imageToSave, blisterCount, pillsPerBlister };
+            boxQty, minQty, imageToSave, blisterCount, pillsPerBlister, notify };
     },
 
     // Controlli prima del salvataggio (mostra il messaggio e restituisce false se manca qualcosa)
@@ -367,6 +371,7 @@ Object.assign(app, {
             dose: form.dose,
             usage: form.usage,
             specificTime: form.specificTime,
+            notify: form.notify,
             startDate: form.startDate,
             durationDays: form.durationDays,
             endDate: form.endDate,
@@ -407,6 +412,7 @@ Object.assign(app, {
             m.dose = form.dose;
             m.usage = form.usage;
             m.specificTime = form.specificTime;
+            m.notify = form.notify;
             m.startDate = form.startDate;
             m.durationDays = form.durationDays;
             m.endDate = form.endDate;
@@ -868,6 +874,9 @@ Object.assign(app, {
         const safeDose = this.escapeHTML(effectiveDose);
         const doseChanged = !!effectiveDose && effectiveDose !== med.dose;
         const safeUsage = this.escapeHTML(med.usage);
+        // Campanella: questo farmaco avvisa su questo telefono
+        const bell = PUSH_SERVER_URL && this.getPushState().enabled && this.wantsNotification(med, this.getLocalDateString())
+            ? '<i class="fa-solid fa-bell text-[10px] text-blue-500 ml-1" role="img" aria-label="Notifica attiva"></i>' : '';
 
         const categoryClass = `med-card-${time.toLowerCase()}`;
 
@@ -906,7 +915,7 @@ Object.assign(app, {
 
                                                         <div class="flex flex-col mt-0.5">
 
-                                                            ${safeDose ? `<p class="text-xs text-blue-700 font-bold mb-0.5">${safeDose}${doseChanged ? ' <span class="text-[9px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded px-1 align-middle" title="Dose cambiata per oggi dal calendario">solo oggi</span>' : ''}</p>` : ''}
+                                                            ${safeDose ? `<p class="text-xs text-blue-700 font-bold mb-0.5">${safeDose}${doseChanged ? ' <span class="text-[9px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded px-1 align-middle" title="Dose cambiata per oggi dal calendario">solo oggi</span>' : ''}${bell}</p>` : bell && `<p class="mb-0.5">${bell}</p>`}
 
                                                             ${safeUsage ? `<p class="text-[10px] text-slate-400 italic truncate">${safeUsage}</p>` : ''}
 
@@ -965,6 +974,7 @@ Object.assign(app, {
         this.updateTimeUI();
     },
     updateTimeUI() {
+        this.updateNotifyField();
         document.querySelectorAll('.time-btn').forEach(b => {
             const val = b.dataset.val;
             if (val) {

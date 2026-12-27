@@ -29,7 +29,34 @@ Object.assign(app, {
         return null;
     },
 
-    // Promemoria dei prossimi giorni: un elemento per ogni dose prevista e non ancora presa
+    // Un farmaco avvisa se ha un orario impostato; la scelta fatta nella sua scheda (med.notify) prevale
+    wantsNotification(med, iso) {
+        if (typeof med.notify === 'boolean') return med.notify;
+        return !!(med.specificTime || (iso && med.daySpecificTimes && med.daySpecificTimes[iso]));
+    },
+
+    // --- Casella "Notifica" nella scheda del farmaco ---
+    // choice: true/false = scelta esplicita, undefined = segue l'orario
+    setNotifyField(choice) {
+        this.notifyChoice = choice;
+        this.updateNotifyField();
+    },
+    updateNotifyField() {
+        const time = document.getElementById('input-med-specific-time').value;
+        const checked = typeof this.notifyChoice === 'boolean' ? this.notifyChoice : !!time;
+        document.getElementById('input-med-notify').checked = checked;
+
+        let hint = 'Nessun avviso per questo farmaco.';
+        if (checked && time) hint = `Avviso alle ${time}.`;
+        else if (checked) {
+            const times = Object.keys(this.STANDARD_TIMES).filter(t => this.selectedTimes.includes(t)).map(t => this.STANDARD_TIMES[t]);
+            hint = times.length ? `Senza orario, avviso alle ${times.join(', ')}.` : 'Scegli un orario o una fascia della giornata.';
+        }
+        if (checked && PUSH_SERVER_URL && !this.getPushState().enabled) hint += ' Prima attiva le notifiche in Impostazioni.';
+        document.getElementById('med-notify-hint').textContent = hint;
+    },
+
+    // Promemoria dei prossimi giorni: un elemento per ogni dose prevista, da notificare e non ancora presa
     buildPushPlan(now = new Date()) {
         const entries = [];
         const todayISO = this.getLocalDateString(now);
@@ -37,7 +64,7 @@ Object.assign(app, {
             const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i);
             const iso = this.getLocalDateString(day);
             this.data.profiles.forEach(profile => profile.meds.forEach(med => {
-                if (!this.isScheduledOn(med, iso)) return;
+                if (!this.isScheduledOn(med, iso) || !this.wantsNotification(med, iso)) return;
                 if (iso === todayISO && med.taken && this.data.lastOpened === todayISO) return;
                 const time = (med.daySpecificTimes && med.daySpecificTimes[iso]) || med.specificTime || this.STANDARD_TIMES[med.time] || '08:00';
                 const [h, m] = time.split(':').map(Number);
@@ -103,7 +130,7 @@ Object.assign(app, {
             await this.getPushSubscription(true);
             this.setPushState({ enabled: true, synced: null });
             await this.syncPush();
-            this.showAlert("Notifiche attive", "Riceverai un avviso all'orario di ogni farmaco. Usa \"Invia una prova\" per verificare che arrivi.");
+            this.showAlert("Notifiche attive", "Riceverai un avviso per i farmaci con un orario impostato. Puoi cambiare la scelta nella scheda di ogni farmaco. Usa \"Invia una prova\" per verificare che arrivi.");
         } catch (err) {
             console.error('Attivazione notifiche:', err);
             const sub = await this.getPushSubscription().catch(() => null);

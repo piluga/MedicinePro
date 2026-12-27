@@ -191,7 +191,7 @@
                                 <i class="fa-solid fa-bell text-rose-500"></i> Notifiche sul telefono
                             </h3>
                             <p class="text-[11px] text-slate-500 mb-3 leading-relaxed">
-                                Un avviso all'orario di ogni farmaco, anche ad app chiusa. Serve la connessione internet. I nomi dei farmaci restano sul telefono: online vengono salvati solo gli orari.
+                                Un avviso per i farmaci con un orario impostato, anche ad app chiusa. Puoi attivarlo o toglierlo nella scheda di ogni farmaco. Serve la connessione internet. I nomi dei farmaci restano sul telefono: online vengono salvati solo gli orari.
                             </p>
                             <p id="push-status" class="text-xs font-bold text-slate-600 mb-3" role="status"></p>
                             <button id="btn-push-enable" onclick="app.enablePush()" class="w-full py-3 bg-blue-600 text-white rounded-xl font-bold text-sm shadow-md active:scale-95 transition-all">Attiva notifiche</button>
@@ -911,7 +911,7 @@
                             <div class="grid grid-cols-2 gap-3 mb-1">
                                 <div>
                                     <label class="block text-[10px] font-semibold text-slate-500 mb-1">Orario</label>
-                                    <input type="time" id="input-med-specific-time" class="w-full border border-slate-200 rounded-lg p-2 text-sm focus:border-blue-500 outline-none bg-white text-center shadow-sm placeholder:text-slate-400 placeholder:font-normal">
+                                    <input type="time" id="input-med-specific-time" oninput="app.updateNotifyField()" class="w-full border border-slate-200 rounded-lg p-2 text-sm focus:border-blue-500 outline-none bg-white text-center shadow-sm placeholder:text-slate-400 placeholder:font-normal">
                                 </div>
                                 <div>
                                     <label class="block text-[10px] font-semibold text-slate-500 mb-1">Frequenza</label>
@@ -928,6 +928,13 @@
                             <p class="text-[10px] text-slate-400 mt-2 ml-1 flex items-center gap-1">
                                 <i class="fa-solid fa-lock text-[9px]"></i> Blocca il farmaco prima dell'orario
                             </p>
+                            <label class="flex items-center justify-between gap-3 mt-3 p-3 bg-white border border-slate-200 rounded-lg cursor-pointer">
+                                <span>
+                                    <span class="text-xs font-bold text-slate-700 flex items-center gap-2"><i class="fa-solid fa-bell text-blue-500"></i> Notifica</span>
+                                    <span id="med-notify-hint" class="block text-[10px] text-slate-500 mt-1"></span>
+                                </span>
+                                <input type="checkbox" id="input-med-notify" onchange="app.setNotifyField(this.checked)" class="accent-blue-600 w-5 h-5 shrink-0">
+                            </label>
                             <div class="flex justify-end mt-3 border-t border-blue-200/50 pt-2">
                                 <button onclick="app.resetTherapyDates()" class="text-[10px] font-bold text-blue-400 hover:text-blue-600 flex items-center gap-1 transition-colors uppercase tracking-wider">
                                     <i class="fa-solid fa-eraser"></i> Resetta date
