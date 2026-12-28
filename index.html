@@ -50,7 +50,7 @@
                     <button onclick="app.showManagement()" class="text-xl p-2 hover:bg-blue-700 rounded-full transition-colors" title="Gestione Farmaci & Dati">
                         <i class="fa-solid fa-briefcase-medical"></i>
                     </button>
-                    <button onclick="app.openDoctorAI()" class="text-xl p-2 hover:bg-blue-700 rounded-full transition-colors relative group" title="Analisi Sintomi">
+                    <button onclick="app.openDoctorAI()" class="text-xl p-2 hover:bg-blue-700 rounded-full transition-colors relative group" title="Come ti senti?">
                         <i class="fa-solid fa-user-doctor"></i>
                         <span class="absolute top-2 right-2 flex h-2 w-2">
                             <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-teal-400 opacity-75"></span>
@@ -1443,6 +1443,12 @@
                         <tbody id="print-meds-list" class="text-sm text-slate-700">
                         </tbody>
                     </table>
+                    <div id="print-symptoms" class="hidden">
+                        <h3 class="text-sm font-bold text-slate-800 uppercase border-l-4 border-rose-600 pl-3 mb-4">Sintomi annotati (30gg)</h3>
+                        <table class="w-full text-left border-collapse mb-8">
+                            <tbody id="print-symptoms-list" class="text-sm text-slate-700"></tbody>
+                        </table>
+                    </div>
                     <div class="mt-12 p-4 border border-slate-200 rounded-lg h-32">
                         <p class="text-[10px] font-bold text-slate-400 uppercase mb-2">Note del Medico / Variazioni</p>
                     </div>
@@ -1451,35 +1457,36 @@
                     </div>
                 </div>
             <div id="modal-doctor-ai" class="hidden fixed inset-0 modal-overlay z-[100] flex items-center justify-center p-4 fade-in">
-                <div class="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-6 flex flex-col max-h-[85vh]">
-                    <div class="flex justify-between items-start mb-4">
+                <div class="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden flex flex-col max-h-[90vh]">
+                    <div class="p-4 bg-teal-50 border-b border-teal-100 flex justify-between items-center shrink-0">
                         <div class="flex items-center gap-3">
-                            <div class="w-12 h-12 rounded-full bg-teal-100 text-teal-600 flex items-center justify-center text-2xl border-4 border-white shadow-sm">
+                            <div class="w-10 h-10 rounded-full bg-teal-100 text-teal-600 flex items-center justify-center text-lg border border-teal-200">
                                 <i class="fa-solid fa-user-doctor"></i>
                             </div>
                             <div>
-                                <h3 class="text-xl font-bold text-slate-800 leading-tight">Come ti senti?</h3>
-                                <p class="text-xs text-slate-500">Descrivi il sintomo</p>
+                                <h3 class="text-lg font-bold text-slate-800 leading-tight">Come ti senti?</h3>
+                                <p class="text-xs text-slate-500">Cerca tra i farmaci che hai già inserito</p>
                             </div>
                         </div>
-                        <button onclick="app.closeModal('modal-doctor-ai')" class="text-slate-400 hover:text-slate-600 p-1">
-                            <i class="fa-solid fa-xmark text-xl"></i>
+                        <button onclick="app.closeModal('modal-doctor-ai')" aria-label="Chiudi" class="w-10 h-10 flex items-center justify-center rounded-full text-slate-400 hover:bg-white transition-colors">
+                            <i class="fa-solid fa-xmark text-lg"></i>
                         </button>
                     </div>
-                    <div class="relative mb-4">
-                        <textarea id="symptom-input" rows="2" class="w-full p-4 border border-slate-200 rounded-xl focus:ring-2 focus:ring-teal-500 outline-none text-slate-700 font-medium resize-none text-sm bg-slate-50" placeholder="Es. Ho mal di testa, bruciore di stomaco..."></textarea>
-                        <button onclick="app.analyzeSymptoms()" class="absolute bottom-2 right-2 bg-teal-600 text-white px-3 py-1.5 rounded-lg text-xs font-bold shadow-md hover:bg-teal-700 transition-transform active:scale-95">
-                            <i class="fa-solid fa-magnifying-glass mr-1"></i> Cerca
-                        </button>
-                    </div>
-                    <div id="doctor-results" class="flex-1 overflow-y-auto custom-scrollbar space-y-3 min-h-[150px]">
-                        <div class="flex flex-col items-center justify-center h-full text-slate-400 opacity-60">
-                            <i class="fa-solid fa-notes-medical text-3xl mb-2"></i>
-                            <p class="text-xs">I risultati appariranno qui</p>
+                    <div id="symptom-body" class="flex-1 overflow-y-auto custom-scrollbar p-4">
+                        <div id="symptom-people-box" class="mb-4">
+                            <p class="text-xs font-bold text-slate-500 uppercase mb-2">Chi non sta bene?</p>
+                            <div id="symptom-people" class="flex flex-wrap gap-2"></div>
                         </div>
+                        <p class="text-xs font-bold text-slate-500 uppercase mb-2">Sintomi</p>
+                        <div id="symptom-chips" class="flex flex-wrap gap-1.5"></div>
+                        <div class="flex gap-2 mt-3 mb-4">
+                            <input type="text" id="symptom-input" enterkeyhint="search" autocomplete="off" aria-label="Descrivi il sintomo" onkeydown="if (event.key === 'Enter') app.analyzeSymptoms()" class="flex-1 min-w-0 p-3 border border-slate-200 rounded-xl focus:ring-2 focus:ring-teal-500 outline-none text-slate-700 text-sm bg-slate-50" placeholder="Oppure scrivi cosa senti">
+                            <button onclick="app.analyzeSymptoms()" class="bg-teal-600 text-white px-4 rounded-xl text-xs font-bold shadow-md hover:bg-teal-700 transition-transform active:scale-95">Cerca</button>
+                        </div>
+                        <div id="doctor-results"></div>
                     </div>
-                    <p class="text-[9px] text-slate-400 text-center mt-3 border-t border-slate-100 pt-2">
-                        L'app cerca tra le note e le categorie dei tuoi farmaci inseriti. Consulta sempre un medico reale.
+                    <p class="text-[11px] text-slate-500 text-center px-4 py-2 border-t border-slate-100 shrink-0">
+                        Non sostituisce medico o farmacista. In emergenza chiama il <a href="tel:112" class="font-bold text-red-600 underline">112</a>.
                     </p>
                 </div>
             </div>
@@ -1500,7 +1507,7 @@
                             </div>
                             <div>
                                 <h3 class="text-lg font-bold text-slate-800">Diario Salute</h3>
-                                <p class="text-xs text-slate-500">Monitoraggio parametri vitali</p>
+                                <p class="text-xs text-slate-500">Misurazioni e sintomi</p>
                             </div>
                         </div>
                         <button onclick="app.closeModal('modal-health-diary')" class="w-8 h-8 flex items-center justify-center rounded-full text-slate-400 hover:bg-white transition-colors">
@@ -1703,6 +1710,7 @@
             <script defer src="js/camera.js"></script>
             <script defer src="js/stock.js"></script>
             <script defer src="js/doctor.js"></script>
+            <script defer src="js/symptoms.js"></script>
             <script defer src="js/health.js"></script>
             <script defer src="js/reminders.js"></script>
             <script defer src="js/push.js"></script>

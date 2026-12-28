@@ -378,6 +378,40 @@
         #printable-area {
             display: none;
         }
+        /* "Come ti senti?": sintomi, persone, intensità */
+        .symptom-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            min-height: 36px;
+            padding: 0 11px;
+            border: 1px solid #cbd5e1;
+            border-radius: 9999px;
+            background-color: #fff;
+            color: #334155;
+            font-size: 12px;
+            font-weight: 600;
+        }
+        .symptom-chip.selected {
+            border-color: #0d9488;
+            background-color: #0d9488;
+            color: #fff;
+        }
+        .symptom-chip.danger {
+            border-color: #fca5a5;
+            color: #b91c1c;
+        }
+        .symptom-chip.danger i {
+            color: #dc2626;
+        }
+        .symptom-chip.danger.selected {
+            border-color: #dc2626;
+            background-color: #dc2626;
+            color: #fff;
+        }
+        .symptom-chip.selected i {
+            color: #fff;
+        }
         .health-type-btn.selected {
             background-color: #fff1f2; /* Rose-50 */
             border-color: #f43f5e; /* Rose-500 */

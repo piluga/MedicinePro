@@ -2,7 +2,7 @@
 // questo nome a ogni modifica di js/*.js, index.html o style.css: basta pubblicare.
 // Incrementalo solo se cambi l'elenco delle risorse precaricate qui sotto
 // (per esempio se aggiungi o rinomini un file in js/).
-const CACHE_NAME = 'medicinepro-cache-v42';
+const CACHE_NAME = 'medicinepro-cache-v43';
 
 // Tempo massimo di attesa della rete per i file locali prima di usare la cache
 const NETWORK_TIMEOUT_MS = 4000;
@@ -24,6 +24,7 @@ const localUrls = [
     './js/camera.js',
     './js/stock.js',
     './js/doctor.js',
+    './js/symptoms.js',
     './js/health.js',
     './js/reminders.js',
     './js/push.js',

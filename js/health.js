@@ -230,6 +230,8 @@ Object.assign(app, {
 
         sortedMeds.forEach(med => tbody.appendChild(this.buildPrintMedRow(med)));
 
+        this.fillPrintSymptoms(profile);
+
         // 3. Lancia Stampa
         window.print();
     },
@@ -438,6 +440,12 @@ Object.assign(app, {
                 case 'spo2':
                     icon = 'fa-lungs'; colorClass = 'text-cyan-500 bg-cyan-50 border-cyan-100';
                     valDisplay = `<span class="text-lg font-black text-cyan-600">${app.escapeHTML(log.values.spo2)}%</span>`;
+                    break;
+                case 'symptom':
+                    icon = 'fa-face-frown'; colorClass = 'text-teal-600 bg-teal-50 border-teal-100';
+                    valDisplay = `<span class="text-sm font-bold text-teal-700">${app.escapeHTML(log.values.symptoms)}</span>`;
+                    if (log.values.intensity) valDisplay += ` <span class="text-xs text-slate-500">${app.escapeHTML(log.values.intensity)}</span>`;
+                    if (log.values.note) valDisplay += `<div class="text-xs text-slate-500 mt-1">${app.escapeHTML(log.values.note)}</div>`;
                     break;
             }
 
