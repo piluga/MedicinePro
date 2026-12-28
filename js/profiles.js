@@ -182,7 +182,7 @@ Object.assign(app, {
         const todayISO = this.getLocalDateString();
 
         this.data.profiles.forEach(p => {
-            if (p.meds.some(m => m.isOTCOrdered)) hasActiveOrders = true;
+            if (p.meds.some(m => this.isInOTCList(m))) hasActiveOrders = true;
 
             if (typeof p.themeIndex === 'undefined') p.themeIndex = Math.floor(Math.random() * this.profileThemes.length);
             const theme = this.profileThemes[p.themeIndex] || this.profileThemes[0];

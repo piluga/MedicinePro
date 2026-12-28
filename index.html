@@ -82,9 +82,9 @@
                 <!-- VISTA DETTAGLIO PROFILO -->
                 <section id="view-medications" class="hidden fade-in pb-24">
                     <div class="flex justify-between items-start mb-4">
-                        <div class="flex-1">
+                        <div class="flex-1 min-w-0">
                             <div class="flex items-center gap-2">
-                                <h2 id="current-profile-name" class="text-2xl font-bold text-slate-800 truncate max-w-[180px]">Profilo</h2>
+                                <h2 id="current-profile-name" class="text-2xl font-bold text-slate-800 leading-tight break-words min-w-0">Profilo</h2>
                                 <button onclick="app.openEditProfileModal()" class="text-slate-400 hover:text-blue-600 p-1.5 transition-colors">
                                     <i class="fa-solid fa-pencil text-sm"></i>
                                 </button>
@@ -93,7 +93,7 @@
                                 <p id="current-date-display" class="text-[10px] text-slate-500 uppercase font-bold tracking-wider"></p>
                             </div>
                         </div>
-                        <div class="flex items-center gap-2 overflow-x-auto no-scrollbar">
+                        <div class="flex items-center gap-1.5 shrink-0">
                             <button onclick="app.openHealthDiary()" class="text-rose-600 text-xs px-3 py-1.5 border border-rose-200 rounded-lg hover:bg-rose-50 flex items-center gap-1 transition-all shrink-0">
                                 <i class="fa-solid fa-heart-pulse"></i> <span class="hidden xs:inline">Diario Salute</span>
                             </button>
@@ -140,27 +140,23 @@
                     </div>
                     <div class="bg-white p-5 rounded-2xl card-shadow">
                         <div class="grid grid-cols-2 gap-3">
-                            <button onclick="app.openShoppingListModal()" class="col-span-2 flex flex-col items-center justify-center gap-2 p-6 h-auto bg-emerald-50 border border-emerald-100 rounded-xl hover:bg-emerald-100 transition-colors group">
-                                <div class="w-12 h-12 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center group-hover:scale-110 transition-transform text-xl mb-1 shadow-sm border border-emerald-200">
-                                    <i class="fa-solid fa-cart-shopping"></i>
-                                </div>
-                                <div class="text-center w-full">
-                                    <span class="block text-emerald-800 font-bold text-base mb-1">Genera Lista Spesa</span>
-                                    <span id="shopping-btn-subtitle" class="block text-emerald-600/70 text-[10px] font-medium leading-tight">Farmaci in esaurimento</span>
-                                </div>
+                            <button onclick="app.openShoppingListModal()" class="col-span-2 flex flex-col items-center justify-center gap-1 p-4 bg-emerald-50 border border-emerald-100 rounded-xl hover:bg-emerald-100 transition-colors">
+                                <span class="w-12 h-12 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center text-xl mb-1 shadow-sm border border-emerald-200"><i class="fa-solid fa-cart-shopping"></i></span>
+                                <span class="block text-emerald-800 font-bold text-base leading-tight text-center">Genera Lista Farmaci</span>
+                                <span id="shopping-btn-subtitle" class="block text-emerald-700 text-xs text-center"></span>
+                            </button>
+                            <button onclick="app.openPickList('rx')" class="flex flex-col items-center justify-center gap-1 p-4 bg-rose-50 border border-rose-100 rounded-xl hover:bg-rose-100 transition-colors">
+                                <span class="w-12 h-12 rounded-full bg-rose-100 text-rose-600 flex items-center justify-center text-xl mb-1 shadow-sm border border-rose-200"><i class="fa-solid fa-file-prescription"></i></span>
+                                <span class="block text-rose-800 font-bold text-base leading-tight text-center">Farmaci Con Ricetta</span>
+                                <span id="rx-btn-subtitle" class="block text-rose-700 text-xs text-center"></span>
+                            </button>
+                            <button onclick="app.openPickList('otc')" class="flex flex-col items-center justify-center gap-1 p-4 bg-indigo-50 border border-indigo-100 rounded-xl hover:bg-indigo-100 transition-colors">
+                                <span class="w-12 h-12 rounded-full bg-indigo-100 text-indigo-600 flex items-center justify-center text-xl mb-1 shadow-sm border border-indigo-200"><i class="fa-solid fa-basket-shopping"></i></span>
+                                <span class="block text-indigo-800 font-bold text-base leading-tight text-center">Farmaci da Banco</span>
+                                <span id="otc-btn-subtitle" class="block text-indigo-700 text-xs text-center"></span>
                             </button>
                         </div>
-                        <div class="grid grid-cols-2 gap-3 mt-3">
-                            <button onclick="app.openOTCList()" class="col-span-2 flex flex-col items-center justify-center gap-2 p-6 h-auto bg-indigo-50 border border-indigo-100 rounded-xl hover:bg-indigo-100 transition-colors group">
-                                <div class="w-12 h-12 rounded-full bg-indigo-100 text-indigo-600 flex items-center justify-center group-hover:scale-110 transition-transform text-xl mb-1 shadow-sm border border-indigo-200">
-                                    <i class="fa-solid fa-basket-shopping"></i>
-                                </div>
-                                <div class="text-center w-full">
-                                    <span class="block text-indigo-800 font-bold text-base mb-1">Farmaci da Banco</span>
-                                    <span class="block text-indigo-600/70 text-[10px] font-medium leading-tight">Gestisci ordini manuali</span>
-                                </div>
-                            </button>
-                        </div>
+                        <div id="management-notice" class="mt-3"></div>
                     </div>
                 </section>
                 <section id="view-settings" class="hidden fade-in space-y-6">
@@ -240,7 +236,7 @@
                                     <input type="checkbox" id="pref-show-image" class="accent-blue-600 w-5 h-5">
                                 </label>
                                 <label class="flex items-center justify-between p-2 hover:bg-slate-50 rounded-lg cursor-pointer">
-                                    <span class="text-xs font-bold text-slate-600 flex items-center gap-2"><i class="fa-solid fa-cart-shopping text-emerald-500 w-4"></i> Carrello Spesa</span>
+                                    <span class="text-xs font-bold text-slate-600 flex items-center gap-2"><i class="fa-solid fa-cart-shopping text-emerald-500 w-4"></i> Aggiungi alla lista</span>
                                     <input type="checkbox" id="pref-show-cart" class="accent-blue-600 w-5 h-5">
                                 </label>
                                 <label class="flex items-center justify-between p-2 hover:bg-slate-50 rounded-lg cursor-pointer">
@@ -845,6 +841,13 @@
                                 <input list="med-categories-list" id="input-med-type" class="w-full p-3 border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-sm text-slate-700 font-medium" placeholder="Seleziona o scrivi...">
                                 <i class="fa-solid fa-chevron-down absolute right-4 top-4 text-slate-300 pointer-events-none text-xs"></i>
                             </div>
+                            <label class="flex items-center justify-between gap-3 mt-3 p-3 border border-slate-200 rounded-xl cursor-pointer">
+                                <span>
+                                    <span class="block text-sm font-bold text-slate-700"><i class="fa-solid fa-file-prescription text-rose-600 mr-1"></i> Farmaco con ricetta</span>
+                                    <span id="med-prescription-hint" class="block text-xs text-slate-500 mt-0.5"></span>
+                                </span>
+                                <input type="checkbox" id="med-prescription" onchange="app.updatePrescriptionHint()" class="accent-rose-600 w-6 h-6 shrink-0">
+                            </label>
                             <datalist id="med-categories-list">
                                 <option value="Antibiotico">
                                 <option value="Antimicrobico">
@@ -1124,7 +1127,7 @@
                 <div class="animate-spin rounded-full h-12 w-12 border-4 border-blue-500 border-t-transparent mb-4"></div>
                 <p id="loading-text" class="font-bold">Analisi in corso...</p>
             </div>
-            <!-- Lista Spesa -->
+            <!-- Lista Farmaci -->
             <div id="modal-shopping-list" class="hidden fixed inset-0 modal-overlay z-[90] flex items-center justify-center p-4 fade-in">
                 <div class="bg-white rounded-2xl shadow-2xl w-full max-w-md p-0 overflow-hidden flex flex-col max-h-[85vh]">
                     <div class="p-4 bg-emerald-50 border-b border-emerald-100 flex justify-between items-center shrink-0">
@@ -1134,14 +1137,14 @@
                             </div>
                             <div>
                                 <h3 class="text-lg font-bold text-slate-800">Lista Farmaci</h3>
-                                <p class="text-xs text-slate-500">Gestione ordini e scorte</p>
+                                <p class="text-xs text-slate-500">Da ordinare, con ricetta o liberi</p>
                             </div>
                         </div>
                         <button onclick="app.closeModal('modal-shopping-list')" class="text-slate-400 hover:text-slate-600 w-8 h-8 flex items-center justify-center rounded-full hover:bg-white/50 transition-colors">
                             <i class="fa-solid fa-xmark text-lg"></i>
                         </button>
                     </div>
-                    <div id="shopping-list-content" class="p-0 overflow-y-auto custom-scrollbar flex-1 bg-slate-50">
+                    <div id="shopping-list-content" class="p-4 overflow-y-auto custom-scrollbar flex-1 bg-slate-50">
                     </div>
                     <div class="p-3 border-t border-slate-200 bg-white grid grid-cols-2 gap-3 shrink-0">
                         <button onclick="app.copyShoppingList()" class="flex items-center justify-center gap-2 py-3 border border-slate-200 text-slate-600 font-bold rounded-xl hover:bg-slate-50 transition-all active:scale-95 text-xs uppercase">
@@ -1153,37 +1156,44 @@
                     </div>
                 </div>
             </div>
+            <!-- Farmaci con Ricetta / Farmaci da Banco: stessa finestra, vedi renderPickList -->
             <div id="modal-otc-list" class="hidden fixed inset-0 modal-overlay z-[90] flex items-center justify-center p-4 fade-in">
                 <div class="bg-white rounded-2xl shadow-2xl w-full max-w-md p-0 overflow-hidden flex flex-col max-h-[90vh]">
-                    <div class="p-4 bg-indigo-50 border-b border-indigo-100 flex justify-between items-center shrink-0">
+                    <div id="pick-header">
                         <div class="flex items-center gap-3">
-                            <div class="w-10 h-10 rounded-full bg-indigo-100 text-indigo-600 flex items-center justify-center border border-indigo-200">
-                                <i class="fa-solid fa-basket-shopping"></i>
-                            </div>
+                            <div id="pick-icon"></div>
                             <div>
-                                <h3 class="text-lg font-bold text-slate-800">Farmaci da Banco</h3>
-                                <p class="text-xs text-slate-500">Acquisto e Ricezione</p>
+                                <h3 id="pick-title" class="text-lg font-bold text-slate-800"></h3>
+                                <p id="pick-subtitle" class="text-xs text-slate-500"></p>
                             </div>
                         </div>
-                        <button onclick="app.closeModal('modal-otc-list')" class="text-slate-400 hover:text-slate-600 w-8 h-8 flex items-center justify-center rounded-full hover:bg-white/50 transition-colors">
+                        <button onclick="app.closeModal('modal-otc-list')" aria-label="Chiudi" class="text-slate-400 hover:text-slate-600 w-10 h-10 flex items-center justify-center rounded-full hover:bg-white/50 transition-colors">
                             <i class="fa-solid fa-xmark text-lg"></i>
                         </button>
                     </div>
-                    <div class="overflow-y-auto custom-scrollbar flex-1 bg-slate-50 p-4 space-y-6">
-                        <div id="otc-ordered-section" class="hidden">
-                            <h4 class="font-bold text-xs text-orange-500 uppercase mb-2 flex items-center gap-2">
-                                <i class="fa-solid fa-truck-fast"></i> Da Acquistare (Lista)
-                            </h4>
-                            <div id="otc-ordered-list" class="space-y-2"></div>
-                        </div>
+                    <div id="pick-body" class="overflow-y-auto custom-scrollbar flex-1 bg-slate-50 p-4 space-y-4">
+                        <div id="pick-notice"></div>
+                        <div id="pick-active"></div>
                         <div>
-                            <h4 class="font-bold text-xs text-slate-500 uppercase mb-2 flex items-center gap-2">
-                                <i class="fa-solid fa-pills"></i> Cerca e Aggiungi
-                            </h4>
-                            <input type="text" id="otc-search" onkeyup="app.filterOTCList()" placeholder="Cerca farmaco..." class="w-full p-3 mb-3 text-sm border border-slate-200 rounded-xl outline-none focus:border-indigo-500 bg-white">
+                            <h4 class="font-bold text-xs text-slate-500 uppercase mb-2">Cerca e aggiungi</h4>
+                            <input type="text" id="otc-search" oninput="app.filterOTCList()" aria-label="Cerca farmaco" placeholder="Cerca farmaco..." class="w-full p-3 mb-3 text-sm border border-slate-200 rounded-xl outline-none focus:border-indigo-500 bg-white">
                             <div id="otc-all-list" class="space-y-2"></div>
                         </div>
                     </div>
+                </div>
+            </div>
+            <div id="modal-prescription" class="hidden fixed inset-0 modal-overlay z-[100] flex items-center justify-center p-4 fade-in">
+                <div class="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden flex flex-col max-h-[90vh]">
+                    <div class="p-4 bg-amber-50 border-b border-amber-100 flex justify-between items-center shrink-0">
+                        <div>
+                            <h3 class="text-lg font-bold text-slate-800">Serve la ricetta?</h3>
+                            <p class="text-xs text-slate-500">Se hai un dubbio, chiedi al farmacista</p>
+                        </div>
+                        <button onclick="app.closeModal('modal-prescription')" aria-label="Chiudi" class="text-slate-400 hover:text-slate-600 w-10 h-10 flex items-center justify-center rounded-full hover:bg-white/50 transition-colors">
+                            <i class="fa-solid fa-xmark text-lg"></i>
+                        </button>
+                    </div>
+                    <div id="prescription-list" class="overflow-y-auto custom-scrollbar flex-1 bg-slate-50 p-4 space-y-2"></div>
                 </div>
             </div>
             <div id="modal-otc-detail" class="hidden fixed inset-0 modal-overlay z-[100] flex items-center justify-center p-4 fade-in">
@@ -1214,7 +1224,7 @@
                     <div class="flex gap-3">
                         <button onclick="app.closeModal('modal-otc-detail')" class="flex-1 py-3 text-slate-500 font-bold hover:bg-slate-50 rounded-xl transition-colors">Annulla</button>
                         <button id="btn-confirm-otc-buy" class="flex-1 py-3 bg-indigo-600 text-white rounded-xl font-bold shadow-md hover:bg-indigo-700 transition-transform active:scale-95 flex items-center justify-center gap-2">
-                            <i class="fa-solid fa-cart-plus"></i> Ordina
+                            <i class="fa-solid fa-plus"></i> In lista
                         </button>
                     </div>
                 </div>

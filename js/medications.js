@@ -121,6 +121,7 @@ Object.assign(app, {
         document.getElementById('input-med-type').value = '';     // Categoria (NUOVO)
         document.getElementById('input-med-dose').value = '';
         document.getElementById('input-med-usage').value = '';
+        this.setPrescriptionField(false);
         this.setSlotTimes([]);
 
         // Reset campi blister
@@ -145,6 +146,24 @@ Object.assign(app, {
         this.selectedDays = [];
         this.updateDayUI();
     },
+    // --- CON RICETTA O LIBERO ---
+    // undefined = farmaco inserito prima che ci fosse questa scelta: la casella resta "a metà"
+    setPrescriptionField(value) {
+        const box = document.getElementById('med-prescription');
+        box.checked = value === true;
+        box.indeterminate = typeof value !== 'boolean';
+        this.updatePrescriptionHint();
+    },
+    updatePrescriptionHint() {
+        const box = document.getElementById('med-prescription');
+        document.getElementById('med-prescription-hint').textContent = box.indeterminate
+            ? 'Da specificare: tocca la casella' : (box.checked ? 'Serve la ricetta del medico' : 'Libero: si compra senza ricetta');
+    },
+    readPrescriptionField() {
+        const box = document.getElementById('med-prescription');
+        return box.indeterminate ? undefined : box.checked;
+    },
+
     // --- ORARIO E NOTIFICA DI OGNI FASCIA (righe med-slot-*) ---
     DAY_SLOTS: ['Mattina', 'Pomeriggio', 'Sera'],
     slotNotify: {}, // true/false = scelta esplicita, undefined = avvisa se c'è un orario
@@ -264,6 +283,7 @@ Object.assign(app, {
             document.getElementById('input-med-type').value = med.type || "";         // Categoria (NUOVO)
             document.getElementById('input-med-dose').value = med.dose || "";
             document.getElementById('input-med-usage').value = med.usage || "";
+            this.setPrescriptionField(med.prescription);
 
             document.getElementById('med-blister-count').value = med.blisterCount || '';
             document.getElementById('med-pills-per-blister').value = med.pillsPerBlister || '';
@@ -333,7 +353,8 @@ Object.assign(app, {
             blisterCount: form.blisterCount,
             pillsPerBlister: form.pillsPerBlister,
             image: form.imageToSave,
-            minQty: form.minQty // Salviamo anche la soglia di avviso preferita
+            minQty: form.minQty, // Salviamo anche la soglia di avviso preferita
+            prescription: form.prescription
         });
 
         this.saveData();
@@ -359,6 +380,7 @@ Object.assign(app, {
         const boxQty = parseFloat(document.getElementById('med-box-qty').value) || 0;
         const minQty = parseFloat(document.getElementById('med-min-qty').value) || 0;
         const imageToSave = this.tempMedImage;
+        const prescription = this.readPrescriptionField();
         const slots = this.readSlotTimes();
 
         // NUOVO: Leggi i valori dei blister
@@ -366,7 +388,7 @@ Object.assign(app, {
         const pillsPerBlister = parseFloat(document.getElementById('med-pills-per-blister').value) || 0;
 
         return { name, category, type, dose, usage, frequency, days, startDate, durationDays, endDate,
-            boxQty, minQty, imageToSave, blisterCount, pillsPerBlister, slots };
+            boxQty, minQty, imageToSave, prescription, blisterCount, pillsPerBlister, slots };
     },
 
     // Controlli prima del salvataggio (mostra il messaggio e restituisce false se manca qualcosa)
@@ -421,6 +443,7 @@ Object.assign(app, {
             type: form.type,
             dose: form.dose,
             usage: form.usage,
+            prescription: form.prescription,
             // Orario e notifica propri della fascia ("Al Bisogno" non ne ha)
             specificTime: '',
             ...form.slots[time],
@@ -466,6 +489,7 @@ Object.assign(app, {
             m.type = form.type;
             m.dose = form.dose;
             m.usage = form.usage;
+            m.prescription = form.prescription;
             const slot = form.slots[m.time] || { specificTime: '', notify: undefined };
             m.specificTime = slot.specificTime;
             m.notify = slot.notify;
@@ -795,6 +819,11 @@ Object.assign(app, {
         return { photoBtn, noteBtn, cartBtn, editBtn, deleteBtn, smemoratoBtn, suspendBtn };
     },
 
+    buildPrescriptionTag(med) {
+        return med.prescription === true
+            ? '<p class="text-[10px] font-bold text-rose-700"><i class="fa-solid fa-file-prescription mr-1"></i>Con ricetta</p>' : '';
+    },
+
     // Etichette di stato terapia ("Sospeso", "In corso", "Restano 5g", "Oggi non previsto")
     buildTherapyBadge(med, isToday, suspension) {
         const therapy = this.getTherapyStatus(med);
@@ -886,6 +915,8 @@ Object.assign(app, {
 
                                                         ${safeCategory ? `<p class="text-[10px] font-semibold text-slate-500 uppercase tracking-tighter">${safeCategory}</p>` : ''}
 
+                                                        ${this.buildPrescriptionTag(med)}
+
                                                         <p class="text-xs font-bold ${countToday > 0 ? 'text-red-600' : 'text-slate-400'} mt-0.5 mb-0.5 truncate">${totalDisplay}</p>
 
                                                         <div class="flex flex-col">
@@ -971,6 +1002,8 @@ Object.assign(app, {
                                                     <div class="flex flex-col">
 
                                                         ${safeCategory ? `<p class="text-[10px] font-semibold text-slate-500 uppercase tracking-tighter">${safeCategory}</p>` : ''}
+
+                                                        ${this.buildPrescriptionTag(med)}
 
                                                         <div class="flex flex-col mt-0.5">
 

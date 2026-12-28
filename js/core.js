@@ -370,6 +370,8 @@ const app = {
                     if (typeof med.therapyEndedAlertShown !== "boolean") med.therapyEndedAlertShown = false;
                     if (!med.frequency) med.frequency = "daily";
                     if (!med.specificDays) med.specificDays = {};
+                    // Quantità rimasta da un vecchio acquisto già ricevuto
+                    if (med.prescription === undefined && !med.isOTCOrdered && !med.isOrdered) delete med.otcOrderQty;
                     // Farmaci inseriti con le versioni precedenti: la prima assunzione registrata
                     // fa da data di inserimento (senza storico si lascia com'è)
                     if (!med.createdAt && med.history) {

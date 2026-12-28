@@ -39,6 +39,8 @@ Object.assign(app, {
         document.getElementById('input-med-type').value = drug.type || "";
         document.getElementById('input-med-dose').value = drug.dose || "";
         document.getElementById('input-med-usage').value = drug.usage || "";
+        // Se l'archivio non lo sa, resta la scelta fatta nel modulo
+        if (typeof drug.prescription === 'boolean') this.setPrescriptionField(drug.prescription);
 
         if (drug.blisterCount) document.getElementById('med-blister-count').value = drug.blisterCount;
         if (drug.pillsPerBlister) document.getElementById('med-pills-per-blister').value = drug.pillsPerBlister;
@@ -82,7 +84,8 @@ Object.assign(app, {
                     usage: m.usage,
                     blisterCount: m.blisterCount,
                     pillsPerBlister: m.pillsPerBlister,
-                    minQty: m.minQty
+                    minQty: m.minQty,
+                    prescription: m.prescription
                 });
             });
         });
@@ -180,6 +183,8 @@ Object.assign(app, {
     // NUOVA FUNZIONE: Aggiorna o Aggiunge al DB Permanente
     updateDrugDatabase(medData) {
         if (!this.data.drugDb) this.data.drugDb = [];
+        // Non ancora specificato: non cancella ciò che l'archivio sa già
+        if (medData.prescription === undefined) delete medData.prescription;
 
         // Cerchiamo se esiste già un farmaco con lo stesso nome (case insensitive)
         const index = this.data.drugDb.findIndex(d => d.name.toLowerCase() === medData.name.toLowerCase());

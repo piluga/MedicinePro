@@ -1,82 +1,33 @@
 // MedicinePro - stock.js
-// Scorte, lista spesa, farmaci da banco, ordini e ricezione, modalità farmacia
+// Scorte, Lista Farmaci, Farmaci con Ricetta, Farmaci da Banco, ricezione, schermata "Al Banco"
+//
+// med.prescription: true = con ricetta, false = libero, undefined = non ancora specificato
+//
+// Percorso di un farmaco CON RICETTA: da richiedere (scorta bassa, oppure aggiunto a mano:
+//   isOTCOrdered) -> richiesto al medico (isOrdered) -> ricevuto
+// Percorso di un farmaco LIBERO: scorta bassa -> nella lista da banco (isOTCOrdered) -> ricevuto
+// otcOrderQty = numero di confezioni. I campi sono uguali su tutte le fasce (stesso sharedId).
 
 Object.assign(app, {
-    quickAddToShoppingList(medId) {
-        const profile = this.data.profiles.find(p => p.id === this.currentProfileId);
-        const med = profile.meds.find(m => m.id === medId);
-        if (!med) return;
-
-        // Controllo preventivo: se è già in lista, avvisa subito senza chiedere conferma
-        if (med.isOTCOrdered) {
-            this.showAlert("Già in lista", "Questo farmaco è già presente nella lista da acquistare.");
-            return;
-        }
-
-        // --- AGGIUNTA RICHIESTA CONFERMA ---
-        this.showConfirm(
-            "Aggiungi al carrello",
-            `Vuoi aggiungere <b>${app.escapeHTML(med.name)}</b> alla lista della spesa?`,
-            () => {
-                // --- LOGICA DI AGGIUNTA (eseguita solo se si preme Conferma) ---
-                const sharedId = med.sharedId;
-
-                profile.meds.forEach(m => {
-                    if (m.sharedId === sharedId) {
-                        m.isOTCOrdered = true;
-                        // Se non ha una quantità impostata, metti 1
-                        if (!m.otcOrderQty || m.otcOrderQty < 1) m.otcOrderQty = 1;
-                    }
-                });
-
-                this.saveData();
-                this.updateShoppingBtnState(); // Aggiorna il colore del tasto home nella dashboard
-
-                // Feedback visivo finale
-                this.showAlert("Aggiunto", `${med.name} è stato aggiunto alla lista spesa.`);
-            }
-        );
-    },
-    // --- GESTIONE LISTA SPESA ---
-
-    // Lista spesa: farmaci sotto la soglia da ordinare (per profilo) e farmaci già ordinati
-    openShoppingListModal() {
-        const container = document.getElementById('shopping-list-content');
-        container.innerHTML = '';
-
-        let hasAnyItem = false;
-
-        // SEZIONE 1: DA ORDINARE (scorta sotto la soglia minima)
-        this.data.profiles.forEach(profile => {
-            const toOrder = this.uniqueBySharedId(profile.meds.filter(m => this.needsReorder(m)));
-            if (toOrder.length === 0) return;
-            hasAnyItem = true;
-            container.appendChild(this.buildToOrderSection(profile, toOrder));
-        });
-
-        // SEZIONE 2: FARMACI ORDINATI (in arrivo)
-        const anyOrdered = this.data.profiles.some(p => p.meds.some(m => m.isOrdered));
-        if (anyOrdered) {
-            hasAnyItem = true;
-            container.appendChild(this.buildOrderedHeader());
-            this.data.profiles.forEach(profile => {
-                const ordered = this.uniqueBySharedId(profile.meds.filter(m => m.isOrdered));
-                if (ordered.length > 0) container.appendChild(this.buildOrderedGroup(profile, ordered));
-            });
-        }
-
-        if (!hasAnyItem) {
-            container.innerHTML = `<div class="flex flex-col items-center justify-center py-12 text-center opacity-60"><div class="w-16 h-16 bg-slate-100 rounded-full flex items-center justify-center mb-4 text-slate-400 text-3xl"><i class="fa-solid fa-basket-shopping"></i></div><h3 class="text-lg font-bold text-slate-700">Tutto in ordine</h3><p class="text-sm text-slate-500 px-6">Non ci sono farmaci da acquistare o in arrivo.</p></div>`;
-        }
-
-        this.showModal('modal-shopping-list');
-    },
-
-    // Da ordinare: scorta sotto la soglia minima, non già ordinato e non sospeso
+    // --- STATO DI UN FARMACO ---
+    // Scorta sotto la soglia minima, non già ordinato e non sospeso
     needsReorder(m) {
         return m.minQty > 0 && m.boxQty <= m.minQty && !m.isOrdered && !this.isSuspended(m);
     },
-
+    isUnspecified(m) {
+        return typeof m.prescription !== 'boolean';
+    },
+    // Con ricetta, da chiedere al medico
+    isToRequest(m) {
+        return m.prescription === true && !m.isOrdered && (!!m.isOTCOrdered || this.needsReorder(m));
+    },
+    // Libero, nella lista da banco
+    isInOTCList(m) {
+        return m.prescription === false && !!m.isOTCOrdered;
+    },
+    getOrderQty(m) {
+        return Math.max(1, parseInt(m.otcOrderQty) || 1);
+    },
     // Un farmaco preso in più fasce orarie compare più volte (stesso sharedId): tienine uno
     uniqueBySharedId(meds) {
         const seen = new Set();
@@ -86,515 +37,340 @@ Object.assign(app, {
             return true;
         });
     },
-
-    // Blocco di un profilo nella sezione "da ordinare": medico, elenco farmaci, pulsanti
-    buildToOrderSection(profile, uniqueMedsToOrder) {
-        const section = document.createElement('div');
-        section.className = "bg-white mb-2 border-b border-slate-200 shadow-sm";
-
-        // Header
-        let docInfo = '<span class="text-slate-400 italic text-[10px] ml-2">(Nessun medico)</span>';
-        if (profile.doctor && profile.doctor.phoneWa) {
-            docInfo = `<span class="text-blue-500 font-medium text-[10px] ml-2"><i class="fa-solid fa-user-doctor mr-1"></i>${app.escapeHTML(profile.doctor.name)}</span>`;
+    // Farmaci distinti di un profilo che rispettano una condizione
+    pickMeds(profile, test) {
+        return this.uniqueBySharedId(profile.meds.filter(test));
+    },
+    countMeds(test) {
+        return this.data.profiles.reduce((n, p) => n + this.pickMeds(p, test).length, 0);
+    },
+    findBySharedId(sharedId) {
+        for (const profile of this.data.profiles) {
+            const med = profile.meds.find(m => m.sharedId === sharedId);
+            if (med) return { profile, med };
         }
-
-        const { waButtonHtml, otcButtonHtml } = this.buildOrderButtons(profile, uniqueMedsToOrder);
-
-        // Lista Farmaci
-        let listHtml = '';
-        uniqueMedsToOrder.forEach(med => {
-            listHtml += `
-
-                                                                            <div class="flex items-center gap-3 py-2 border-b border-slate-50 last:border-0">
-
-                                                                                <i class="fa-solid fa-circle-exclamation text-orange-500 text-xs"></i>
-
-                                                                                <div class="flex-1">
-
-                                                                                    <p class="font-bold text-slate-700 text-sm">${app.escapeHTML(med.name)}</p>
-
-                                                                                </div>
-
-                                                                            </div>
-
-                                                                        `;
-        });
-
-        section.innerHTML = `
-
-                                                                    <div class="p-4">
-
-                                                                        <div class="flex items-center justify-between mb-2">
-
-                                                                            <h4 class="font-bold text-slate-800 flex items-center text-sm uppercase tracking-wider">
-
-                                                                                <i class="fa-solid fa-user text-slate-400 mr-2"></i> ${app.escapeHTML(profile.name)}
-
-                                                                            </h4>
-
-                                                                            ${docInfo}
-
-                                                                        </div>
-
-
-
-                                                                        <div class="pl-2 border-l-2 border-orange-100 space-y-0 mb-4">
-
-                                                                            ${listHtml}
-
-                                                                        </div>
-
-
-
-                                                                        <div class="space-y-2 border-t border-slate-100 pt-3">
-
-                                                                            ${waButtonHtml}
-
-                                                                            ${otcButtonHtml}
-
-                                                                        </div>
-
-                                                                    </div>
-
-                                                                `;
-        return section;
+        return null;
+    },
+    // Modifica tutte le fasce del farmaco, salva e aggiorna ciò che è a schermo
+    updateOrder(sharedId, changes) {
+        this.data.profiles.forEach(p => p.meds.forEach(m => {
+            if (m.sharedId === sharedId) Object.assign(m, changes);
+        }));
+        this.saveData();
+        this.refreshOrderViews();
+    },
+    refreshOrderViews() {
+        const isOpen = id => !document.getElementById(id).classList.contains('hidden');
+        if (isOpen('modal-shopping-list')) this.renderShoppingList();
+        if (isOpen('modal-otc-list')) this.renderPickList();
+        if (isOpen('modal-prescription')) this.renderPrescriptionChoice();
+        this.updateShoppingBtnState();
+        if (this.currentView() === 'view-profiles') this.renderProfiles();
+        else if (this.currentProfileId) this.renderMedications();
     },
 
-    // Testo precompilato del messaggio WhatsApp per il medico
-    buildOrderMessage(profile, meds) {
-        // Se il nome contiene già il titolo ("Dott. Rossi", "Dott.ssa Bianchi", "Dr. Verdi") non lo ripete
-        const docName = (profile.doctor.name || '').trim();
-        const hasTitle = /^(dott|dottor|dottoressa|dr|dr\.ssa|prof)\b/i.test(docName);
-        let defaultMsg = `👋 Buongiorno ${hasTitle ? docName : ('Dott. ' + docName).trim()},\n`;
-        defaultMsg += `Sono ${profile.name}, avrei bisogno di ordinare i seguenti farmaci:\n\n`;
-        meds.forEach(m => defaultMsg += `- ${m.name}\n`);
-        defaultMsg += `\nGrazie mille.`;
-        return defaultMsg;
+    // --- CON RICETTA O LIBERO? ---
+    prescriptionTarget: null, // { sharedId, then }: scelta per un solo farmaco, poi si prosegue
+
+    openPrescriptionChoice(target = null) {
+        this.prescriptionTarget = target;
+        this.renderPrescriptionChoice();
+        this.showModal('modal-prescription');
     },
+    renderPrescriptionChoice() {
+        const target = this.prescriptionTarget;
+        // Lo stesso farmaco in più profili si sceglie una volta sola
+        const groups = new Map();
+        this.data.profiles.forEach(p => this.pickMeds(p, m => this.isUnspecified(m) && (!target || m.sharedId === target.sharedId)).forEach(m => {
+            const key = m.name.trim().toLowerCase();
+            if (!groups.has(key)) groups.set(key, { med: m, people: [] });
+            groups.get(key).people.push(p.nickname || p.name);
+        }));
+        document.getElementById('prescription-list').innerHTML = [...groups.values()]
+            .sort((a, b) => a.med.name.localeCompare(b.med.name))
+            .map(({ med, people }) => `<div class="bg-white border border-slate-200 rounded-xl p-3">
+                <p class="font-bold text-slate-800 text-sm break-words">${this.escapeHTML(med.name)}</p>
+                <p class="text-xs text-slate-500">${this.escapeHTML([med.type, people.join(', ')].filter(Boolean).join(' • '))}</p>
+                ${this.buildPrescriptionButtons(med)}
+            </div>`).join('');
+    },
+    buildPrescriptionButtons(med) {
+        return `<div class="grid grid-cols-2 gap-2 mt-2">
+            <button onclick="app.setPrescription('${med.sharedId}', true)" class="py-2.5 rounded-lg text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200"><i class="fa-solid fa-file-prescription mr-1"></i> Con ricetta</button>
+            <button onclick="app.setPrescription('${med.sharedId}', false)" class="py-2.5 rounded-lg text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-200"><i class="fa-solid fa-basket-shopping mr-1"></i> Libero</button>
+        </div>`;
+    },
+    setPrescription(sharedId, value) {
+        const found = this.findBySharedId(sharedId);
+        if (!found) return;
+        const name = found.med.name.trim().toLowerCase();
+        // Vale anche per lo stesso farmaco negli altri profili, se non ancora specificato
+        this.data.profiles.forEach(p => p.meds.forEach(m => {
+            if (m.sharedId === sharedId || (this.isUnspecified(m) && m.name.trim().toLowerCase() === name)) m.prescription = value;
+        }));
+        const archived = (this.data.drugDb || []).find(d => d.name.trim().toLowerCase() === name);
+        if (archived) archived.prescription = value;
+        this.saveData();
 
-    // Pulsanti "Prepara Messaggio" WhatsApp (o "Numero mancante") e "Acquisto da banco"
-    buildOrderButtons(profile, uniqueMedsToOrder) {
-        let waButtonHtml = '';
-        let otcButtonHtml = '';
-
-        // 1. Logica Pulsante WhatsApp
-        if (profile.doctor && profile.doctor.phoneWa) {
-            const defaultMsg = this.buildOrderMessage(profile, uniqueMedsToOrder);
-            waButtonHtml = `
-
-                                                                        <div class="mt-3"> <button id="btn-prep-${profile.id}" onclick="app.toggleOrderEditor('${profile.id}')" class="w-full flex items-center justify-center gap-2 py-1.5 bg-green-500 text-white font-bold rounded-lg shadow hover:bg-green-600 active:scale-95 transition-all text-xs">
-
-                                                                                <i class="fa-brands fa-whatsapp text-sm"></i> Prepara Messaggio
-
-                                                                            </button>
-
-                                                                            <div id="editor-${profile.id}" class="hidden bg-slate-50 p-3 rounded-xl border border-slate-200 fade-in mt-2">
-
-                                                                                <textarea id="msg-area-${profile.id}" rows="6" class="w-full p-2 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-green-500 outline-none resize-none mb-2 font-mono text-slate-700 leading-snug">${app.escapeHTML(defaultMsg)}</textarea>
-
-                                                                                <div class="grid grid-cols-2 gap-2">
-
-                                                                                    <button onclick="app.toggleOrderEditor('${profile.id}')" class="py-1.5 bg-white text-slate-500 border border-slate-300 rounded-lg font-bold text-xs">Annulla</button>
-
-                                                                                    <button onclick="app.sendCustomOrder('${profile.id}')" class="py-1.5 bg-green-600 text-white rounded-lg font-bold text-xs shadow flex items-center justify-center gap-2"><i class="fa-regular fa-paper-plane"></i> Invia</button>
-
-                                                                                </div>
-
-                                                                            </div>
-
-                                                                        </div>
-
-                                                                    `;
-        } else {
-            waButtonHtml = `
-
-                                                                            <button onclick="app.showAlert('Dati mancanti', 'Aggiungi il numero WhatsApp per ordinare.')" class="w-full flex items-center justify-center gap-2 py-2.5 bg-slate-100 text-slate-400 font-bold rounded-lg cursor-not-allowed text-xs">
-
-                                                                                <i class="fa-brands fa-whatsapp"></i> Numero mancante
-
-                                                                            </button>
-
-                                                                        `;
+        // Scelta fatta da un'altra finestra: nessun seguito
+        const chooser = !document.getElementById('modal-prescription').classList.contains('hidden');
+        const target = chooser ? this.prescriptionTarget : null;
+        const done = target ? target.sharedId === sharedId : this.countMeds(m => this.isUnspecified(m)) === 0;
+        if (done) {
+            this.prescriptionTarget = null;
+            this.closeModal('modal-prescription');
         }
-
-        // 2. Logica Pulsante Acquisto da Banco (Sempre disponibile)
-        otcButtonHtml = `
-
-                                                                    <button onclick="app.markAsOrderedDirectly('${profile.id}')" class="w-full flex items-center justify-center gap-2 py-1.5 bg-blue-50 text-blue-600 border border-blue-100 font-bold rounded-lg hover:bg-blue-100 active:scale-95 transition-all text-xs">
-
-                                                                        <i class="fa-solid fa-basket-shopping"></i> Acquisto da banco
-
-                                                                    </button>
-
-                                                                `;
-        return { waButtonHtml, otcButtonHtml };
+        this.refreshOrderViews();
+        if (target && done) target.then();
+    },
+    // Avviso nelle finestre e in Gestione Farmaci finché resta qualcosa da specificare
+    buildUnspecifiedNotice() {
+        const n = this.countMeds(m => this.isUnspecified(m));
+        if (n === 0) return '';
+        return `<div class="p-3 rounded-xl bg-amber-50 border border-amber-200">
+            <p class="text-xs text-amber-900"><b>${n === 1 ? '1 farmaco da specificare' : `${n} farmaci da specificare`}.</b> Indica se ${n === 1 ? 'serve' : 'servono'} la ricetta: senza questa scelta non ${n === 1 ? 'compare' : 'compaiono'} tra quelli con ricetta né tra quelli da banco.</p>
+            <button onclick="app.openPrescriptionChoice()" class="w-full mt-2 py-2.5 rounded-lg text-xs font-bold bg-amber-500 text-white">Specifica ora</button>
+        </div>`;
     },
 
-    // Titolo della sezione "Farmaci Ordinati (In arrivo)"
-    buildOrderedHeader() {
-        const headerDiv = document.createElement('div');
-        headerDiv.className = "mt-6 px-4 pb-2";
-        headerDiv.innerHTML = `<h4 class="font-bold text-slate-400 text-xs uppercase flex items-center gap-2"><i class="fa-solid fa-box-archive"></i> Farmaci Ordinati (In arrivo)</h4><p class="text-[9px] text-slate-400 mt-1">Clicca su 'Ricevi' quando ritiri i farmaci per aggiornare il magazzino.</p>`;
-        return headerDiv;
-    },
-
-    // Blocco di un profilo nella sezione "ordinati": per ogni farmaco Annulla / Ricevi
-    buildOrderedGroup(profile, uniqueOrdered) {
-        const groupDiv = document.createElement('div');
-        groupDiv.className = "bg-slate-50 border-y border-slate-200 mb-4";
-        let listHtml = `<div class="px-4 py-2 bg-slate-100 border-b border-slate-200 flex items-center gap-2"><i class="fa-solid fa-user text-slate-400 text-xs"></i><span class="font-bold text-slate-600 text-xs uppercase">${app.escapeHTML(profile.name)}</span></div>`;
-
-        uniqueOrdered.forEach(m => {
-            listHtml += `
-
-                                                                        <div class="flex items-center justify-between py-3 px-4 border-b border-slate-200/50 last:border-0 gap-2 bg-white">
-
-                                                                            <div class="flex-1 min-w-0 mr-2">
-
-                                                                                <div class="flex items-center gap-3">
-
-                                                                                    <div class="w-8 h-8 rounded-full bg-green-100 text-green-600 flex items-center justify-center text-xs shrink-0"><i class="fa-solid fa-box-open"></i></div>
-
-                                                                                    <div><p class="font-bold text-slate-700 text-sm truncate leading-tight">${app.escapeHTML(m.name)}</p><p class="text-[9px] text-slate-400 mt-0.5">In attesa di ritiro...</p></div>
-
-                                                                                </div>
-
-                                                                            </div>
-
-                                                                            <div class="flex items-center gap-2 shrink-0">
-
-                                                                                <button onclick="app.askConfirmRestore('${m.id}')" class="w-9 h-9 rounded-lg bg-red-500 text-white shadow-md hover:bg-red-600 active:scale-95 transition-all flex items-center justify-center" title="Annulla Ordine">
-
-                                                                                    <i class="fa-solid fa-trash-can"></i>
-
-                                                                                </button>
-
-
-
-                                                                                <button onclick="app.receiveMedication('${m.id}')" class="h-9 px-3 rounded-lg bg-emerald-500 text-white font-bold text-[10px] uppercase shadow-md hover:bg-emerald-600 active:scale-95 transition-all flex items-center gap-1">
-
-                                                                                    <i class="fa-solid fa-check"></i> Ricevi
-
-                                                                                </button>
-
-                                                                            </div>
-
-                                                                        </div>`;
-        });
-        groupDiv.innerHTML = listHtml;
-        return groupDiv;
-    },
-    // --- GESTIONE FARMACI DA BANCO (OTC) ---
-
-    openOTCList() {
-        this.renderOTCList();
-        this.showModal('modal-otc-list');
-    },
-    filterOTCList() {
-        const term = document.getElementById('otc-search').value.toLowerCase();
-        const items = document.querySelectorAll('.otc-item');
-        items.forEach(item => {
-            const name = item.dataset.name.toLowerCase();
-            if (name.includes(term)) {
-                item.classList.remove('hidden');
-            } else {
-                item.classList.add('hidden');
-            }
-        });
-    },
-    // Farmaci da banco: in alto quelli ordinati (per profilo), sotto l'elenco per cercarne e aggiungerne
-    renderOTCList() {
-        const orderedContainer = document.getElementById('otc-ordered-list');
-        const allContainer = document.getElementById('otc-all-list');
-        const orderedSection = document.getElementById('otc-ordered-section');
-
-        orderedContainer.innerHTML = '';
-        allContainer.innerHTML = '';
-
-        this.renderOTCOrderedSection(orderedContainer, orderedSection);
-        this.renderOTCAllSection(allContainer);
-    },
-
-    // Sezione "da acquistare": farmaci da banco ordinati, raggruppati per profilo
-    renderOTCOrderedSection(orderedContainer, orderedSection) {
-        let hasOrderedGlobal = false;
-
-        this.data.profiles.forEach(profile => {
-            // Una sola scheda per farmaco anche se preso in più fasce (stesso sharedId)
-            const uniqueOrderedMeds = this.uniqueBySharedId(profile.meds.filter(m => m.isOTCOrdered));
-            if (uniqueOrderedMeds.length === 0) return;
-            hasOrderedGlobal = true;
-
-            orderedContainer.appendChild(this.buildOTCProfileHeader(profile));
-            uniqueOrderedMeds.forEach(med => orderedContainer.appendChild(this.buildOTCOrderedItem(med)));
-        });
-
-        // Pulsanti "Prepara Messaggio" / "Al Banco" in fondo, e sezione visibile solo se serve
-        if (hasOrderedGlobal) {
-            orderedContainer.appendChild(this.buildOTCOrderButtons());
-            orderedSection.classList.remove('hidden');
-        } else {
-            orderedSection.classList.add('hidden');
-        }
-    },
-
-    // Intestazione con il nome del profilo
-    buildOTCProfileHeader(profile) {
-        const header = document.createElement('div');
-        header.className = "px-2 py-1.5 bg-slate-100 rounded-lg mb-2 mt-3 flex items-center gap-2 border border-slate-200";
-        header.innerHTML = `
-
-                                                                        <i class="fa-solid fa-user text-slate-400 text-xs"></i>
-
-                                                                        <span class="text-xs font-bold text-slate-600 uppercase tracking-wide">${app.escapeHTML(profile.name)}</span>
-
-                                                                    `;
-        return header;
-    },
-
-    // Scheda di un farmaco ordinato: quantità, categoria, pulsanti Annulla / Ricevi
-    buildOTCOrderedItem(med) {
-        const qty = med.otcOrderQty || 1;
-        let displayName = med.name;
-        if (displayName.length > 18) {
-            displayName = displayName.substring(0, 18) + '...';
-        }
-
-        const div = document.createElement('div');
-        div.className = "bg-purple-50 border border-purple-200 rounded-xl p-3 flex justify-between items-center mb-2 last:mb-0";
-
-        // NOTA: Passiamo med.sharedId per cancellare TUTTE le istanze (mattina/pom/sera)
-        div.innerHTML = `
-
-                                                                            <div class="flex items-center gap-3 overflow-hidden">
-
-                                                                                <div class="w-8 h-8 rounded-full bg-purple-100 text-purple-600 flex items-center justify-center shrink-0">
-
-                                                                                    <i class="fa-solid fa-basket-shopping"></i>
-
-                                                                                </div>
-
-                                                                                <div class="truncate">
-
-                                                                                    <h4 class="font-bold text-slate-800 text-sm truncate">
-
-                                                                                        ${app.escapeHTML(displayName)}
-
-                                                                                    </h4>
-
-                                                                                    <p class="text-[10px] text-purple-600 font-bold uppercase flex items-center gap-2">
-
-                                                                                        <span class="px-1.5 py-0.5 rounded-md bg-white border border-purple-200 text-purple-600 text-[10px] font-black shadow-sm">
-
-                                                                                            x${qty}
-
-                                                                                        </span>
-
-                                                                                        ${app.escapeHTML(med.type || '')}
-
-                                                                                    </p>
-
-                                                                                </div>
-
-                                                                            </div>
-
-                                                                            <div class="flex gap-2 shrink-0">
-
-                                                                                <button onclick="app.cancelOTCOrder('${med.sharedId}')" class="w-8 h-8 rounded-lg bg-red-500 text-white shadow-md hover:bg-red-600 active:scale-95 transition-all flex items-center justify-center" title="Rimuovi">
-
-                                                                                    <i class="fa-solid fa-trash-can"></i>
-
-                                                                                </button>
-
-                                                                                <button onclick="app.receiveMedication('${med.id}')" class="h-8 px-3 rounded-lg bg-green-500 text-white font-bold text-[10px] uppercase shadow-md hover:bg-green-600 active:scale-95 transition-all flex items-center gap-1">
-
-                                                                                    <i class="fa-solid fa-check"></i> Ricevi
-
-                                                                                </button>
-
-                                                                            </div>
-
-                                                                        `;
-        return div;
-    },
-
-    // Pulsanti in fondo alla sezione ordinati
-    buildOTCOrderButtons() {
-        const btnContainer = document.createElement('div');
-        btnContainer.className = "grid grid-cols-2 gap-2 mt-4 mb-2"; // Margine sopra per staccare dalla lista
-
-        // 2. Inserisci l'HTML dei pulsanti (stile ridotto: py-2, text-xs)
-        btnContainer.innerHTML = `
-
-                                                                <button onclick="app.shareOTCListWhatsApp()" class="flex items-center justify-center gap-2 py-2 bg-green-500 hover:bg-green-600 text-white font-bold rounded-lg transition-all active:scale-95 shadow-md text-xs">
-
-                                                                    <i class="fa-brands fa-whatsapp text-sm"></i> Prepara Messaggio
-
-                                                                </button>
-
-                                                                <button onclick="app.openPharmacyMode()" class="flex items-center justify-center gap-2 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg transition-all active:scale-95 shadow-md text-xs">
-
-                                                                    <i class="fa-solid fa-expand text-sm"></i> Al Banco
-
-                                                                </button>
-
-                                                            `;
-        return btnContainer;
-    },
-
-    // Sezione "cerca e aggiungi": tutti i farmaci (senza doppioni) in ordine alfabetico
-    renderOTCAllSection(allContainer) {
-        const allUniqueMeds = this.uniqueBySharedId(this.data.profiles.flatMap(p => p.meds));
-        allUniqueMeds.sort((a, b) => a.name.localeCompare(b.name));
-
-        allUniqueMeds.forEach(med => allContainer.appendChild(this.buildOTCSearchItem(med)));
-
-        if (allUniqueMeds.length === 0) {
-            allContainer.innerHTML = `<p class="text-center text-slate-400 text-xs py-4">Nessun farmaco registrato.</p>`;
-        }
-    },
-
-    // Riga cliccabile di un farmaco nell'elenco di ricerca
-    buildOTCSearchItem(med) {
-        const div = document.createElement('div');
-        div.className = "otc-item bg-white border border-slate-200 rounded-xl p-3 flex justify-between items-center cursor-pointer hover:bg-slate-50 transition-colors";
-        div.dataset.name = med.name;
-        div.onclick = () => this.openOTCPurchaseModal(med.id);
-
-        div.innerHTML = `
-
-                                                                    <div class="flex items-center gap-3 overflow-hidden">
-
-                                                                        <div class="w-8 h-8 rounded-full bg-slate-100 text-slate-500 flex items-center justify-center shrink-0">
-
-                                                                            <i class="fa-solid fa-pills"></i>
-
-                                                                        </div>
-
-                                                                        <div class="truncate">
-
-                                                                            <h4 class="font-bold text-slate-700 text-sm truncate">${app.escapeHTML(med.name)}</h4>
-
-                                                                            <p class="text-[10px] text-slate-500 font-medium truncate">
-
-                                                                                ${app.escapeHTML(med.type || 'Generico')}
-
-                                                                            </p>
-
-                                                                        </div>
-
-                                                                    </div>
-
-                                                                    <i class="fa-solid fa-chevron-right text-xs text-slate-300"></i>
-
-                                                                `;
-        return div;
-    },
-    openOTCPurchaseModal(medId) {
-        let med = null;
-        for (let p of this.data.profiles) {
-            med = p.meds.find(m => m.id === medId);
-            if (med) break;
-        }
-
+    // --- AGGIUNTA MANUALE ---
+    // Carrello sulla scheda del farmaco
+    quickAddToShoppingList(medId) {
+        const profile = this.data.profiles.find(p => p.id === this.currentProfileId);
+        const med = profile && profile.meds.find(m => m.id === medId);
         if (!med) return;
 
-        document.getElementById('otc-detail-name').textContent = med.name;
-        document.getElementById('otc-detail-form').textContent = med.category || "Forma non specificata";
-        document.getElementById('otc-detail-dose').textContent = med.dose || "N/D";
-        document.getElementById('otc-detail-usage').textContent = med.usage || "Nessuna descrizione disponibile.";
-
-        // RESET QUANTITÀ A 1
-        document.getElementById('otc-qty-input').value = 1;
-
-        const btn = document.getElementById('btn-confirm-otc-buy');
-        btn.onclick = () => this.confirmOTCPurchase(med.sharedId);
-
-        this.showModal('modal-otc-detail');
-    },
-    confirmOTCPurchase(sharedId) {
-        // Leggi la quantità scelta
-        const qty = parseInt(document.getElementById('otc-qty-input').value) || 1;
-
-        this.data.profiles.forEach(p => {
-            p.meds.forEach(m => {
-                if (m.sharedId === sharedId) {
-                    m.isOTCOrdered = true;
-                    m.otcOrderQty = qty; // SALVIAMO LA QUANTITÀ NELL'OGGETTO
-                }
-            });
-        });
-
-        this.saveData();
-        this.closeModal('modal-otc-detail');
-        document.getElementById('otc-search').value = '';
-        this.renderOTCList();
-        this.showAlert("Aggiunto", `Aggiunte ${qty} confezioni alla lista ordini.`);
-    },
-    cancelOTCOrder(sharedId) {
-        // Cerchiamo il nome
-        let medName = "farmaco";
-        // Cerchiamo il farmaco in qualsiasi profilo per avere il nome
-        for (const p of this.data.profiles) {
-            const found = p.meds.find(m => m.sharedId === sharedId);
-            if (found) {
-                medName = found.name;
-                break;
-            }
+        if (this.isUnspecified(med)) {
+            this.openPrescriptionChoice({ sharedId: med.sharedId, then: () => this.quickAddToShoppingList(medId) });
+            return;
         }
-
-        this.showConfirm("Rimuovi", `Rimuovere ${app.escapeHTML(medName)} dalla lista acquisti?`, () => {
-            // Rimuovi flag da TUTTE le istanze con questo sharedId
-            this.data.profiles.forEach(p => {
-                p.meds.forEach(m => {
-                    if (m.sharedId === sharedId) {
-                        m.isOTCOrdered = false;
-                    }
-                });
-            });
-            this.saveData();
-            this.renderOTCList();
-            this.updateShoppingBtnState();
-        });
-    },
-    getShoppingListText() {
-        let text = "🛒 *LISTA FARMACI DA ACQUISTARE* 🛒\n\n";
-        let count = 0;
-
-        this.data.profiles.forEach(profile => {
-            let profileMeds = [];
-            // Set locale per questo profilo
-            const seenIds = new Set();
-
-            profile.meds.forEach(med => {
-                if (this.needsReorder(med)) {
-                    // Controllo sharedId per evitare duplicati
-                    if (!seenIds.has(med.sharedId)) {
-                        profileMeds.push(med);
-                        seenIds.add(med.sharedId);
-                    }
-                }
-            });
-
-            if (profileMeds.length > 0) {
-                text += `👤 *${profile.name}*\n`;
-                profileMeds.forEach(m => {
-                    count++;
-                    // Solo Nome, niente dose
-                    text += `- ${m.name}\n`;
-                });
-                text += "\n";
+        const where = med.prescription ? 'Farmaci con Ricetta' : 'Farmaci da Banco';
+        if (med.isOrdered) {
+            this.showAlert("Già richiesto", `${med.name} è già tra i farmaci in arrivo.`);
+            return;
+        }
+        if (med.isOTCOrdered) {
+            this.showAlert("Già in lista", `${med.name} è già in "${where}".`);
+            return;
+        }
+        this.showConfirm(
+            "Aggiungi alla lista",
+            `Vuoi aggiungere <b>${this.escapeHTML(med.name)}</b> a "${where}"?`,
+            () => {
+                this.updateOrder(med.sharedId, { isOTCOrdered: true, otcOrderQty: this.getOrderQty(med) });
+                this.showAlert("Aggiunto", `${med.name} è in "${where}".`);
             }
+        );
+    },
+    adjustOrderQty(sharedId, delta) {
+        const found = this.findBySharedId(sharedId);
+        if (found) this.updateOrder(sharedId, { otcOrderQty: Math.max(1, this.getOrderQty(found.med) + delta) });
+    },
+    removeFromList(sharedId) {
+        const found = this.findBySharedId(sharedId);
+        if (!found) return;
+        this.showConfirm("Rimuovi", `Rimuovere <b>${this.escapeHTML(found.med.name)}</b> dalla lista?`,
+            () => this.updateOrder(sharedId, { isOTCOrdered: false, otcOrderQty: 1 }));
+    },
+
+    // --- PEZZI COMUNI ALLE LISTE ---
+    describeStock(med) {
+        const qty = parseFloat(med.boxQty) || 0;
+        const text = qty > 0 ? `Ne restano ${qty}` : 'Scorta finita';
+        return this.needsReorder(med) ? `<span class="font-bold text-orange-600">${text}</span>` : (med.minQty > 0 || qty > 0 ? text : '');
+    },
+    buildOrderRow(med, controls, note = '') {
+        const info = [this.describeStock(med), note].filter(Boolean).join(' • ');
+        return `<div class="py-2.5 border-b border-slate-100 last:border-0">
+            <p class="font-bold text-slate-800 text-sm break-words">${this.escapeHTML(med.name)}</p>
+            ${info ? `<p class="text-xs text-slate-500">${info}</p>` : ''}
+            <div class="flex items-center gap-2 mt-1.5">${controls}</div>
+        </div>`;
+    },
+    buildQtyControl(med) {
+        const btn = (delta, icon, label) => `<button onclick="app.adjustOrderQty('${med.sharedId}', ${delta})" aria-label="${label}" class="w-9 h-9 rounded-lg bg-slate-100 text-slate-600 text-xs"><i class="fa-solid ${icon}"></i></button>`;
+        return `<span class="flex items-center gap-1 mr-auto">${btn(-1, 'fa-minus', 'Una confezione in meno')}
+            <span class="min-w-[4.5rem] text-center text-xs font-bold text-slate-700">${this.getOrderQty(med)} conf.</span>${btn(1, 'fa-plus', 'Una confezione in più')}</span>`;
+    },
+    buildTrashButton(onclick, label) {
+        return `<button onclick="${onclick}" aria-label="${label}" class="w-9 h-9 rounded-lg bg-red-50 text-red-600 border border-red-100 text-xs"><i class="fa-solid fa-trash-can"></i></button>`;
+    },
+    buildReceiveButton(med) {
+        return `<button onclick="app.receiveMedication('${med.id}')" class="h-9 px-3 rounded-lg bg-emerald-600 text-white font-bold text-xs"><i class="fa-solid fa-check mr-1"></i> Ricevi</button>`;
+    },
+    buildOrderBox(kind, title, content) {
+        const COLORS = {
+            rx: ['border-rose-200', 'bg-rose-50 text-rose-700', 'fa-file-prescription'],
+            otc: ['border-indigo-200', 'bg-indigo-50 text-indigo-700', 'fa-basket-shopping'],
+            ask: ['border-amber-200', 'bg-amber-50 text-amber-800', 'fa-circle-question'],
+            arriving: ['border-emerald-200', 'bg-emerald-50 text-emerald-700', 'fa-truck-fast']
+        };
+        const [border, head, icon] = COLORS[kind];
+        return `<div class="bg-white rounded-xl border ${border} overflow-hidden mb-3" data-order-box="${kind}">
+            <p class="px-3 py-2 text-xs font-bold ${head}"><i class="fa-solid ${icon} mr-1"></i> ${title}</p>
+            <div class="px-3 pb-3">${content}</div>
+        </div>`;
+    },
+    buildProfileTitle(profile) {
+        return `<h4 class="font-bold text-slate-800 text-sm mb-2 mt-1"><i class="fa-solid fa-user text-slate-400 mr-1"></i> ${this.escapeHTML(profile.name)}</h4>`;
+    },
+    buildEmptyList(icon, title, text) {
+        return `<div class="text-center py-8 text-slate-500"><i class="fa-solid ${icon} text-3xl text-slate-300 mb-3"></i>
+            <p class="font-bold text-slate-700">${title}</p><p class="text-sm px-4">${text}</p></div>`;
+    },
+
+    // --- LISTA FARMACI: tutto ciò che va riordinato, profilo per profilo ---
+    openShoppingListModal() {
+        this.renderShoppingList();
+        this.showModal('modal-shopping-list');
+        document.getElementById('shopping-list-content').scrollTop = 0;
+    },
+    renderShoppingList() {
+        const blocks = this.data.profiles.map(profile => {
+            const boxes = this.buildRequestBox(profile) + this.buildFreeBox(profile) + this.buildAskBox(profile) + this.buildArrivingBox(profile);
+            return boxes ? `<section class="mb-5">${this.buildProfileTitle(profile)}${boxes}</section>` : '';
+        }).join('');
+        document.getElementById('shopping-list-content').innerHTML = blocks
+            || this.buildEmptyList('fa-basket-shopping', 'Tutto in ordine', 'Non ci sono farmaci da ordinare o in arrivo.');
+    },
+    // Con ricetta: elenco e richiesta al medico del profilo
+    buildRequestBox(profile) {
+        const meds = this.pickMeds(profile, m => this.isToRequest(m));
+        if (meds.length === 0) return '';
+        const rows = meds.map(m => this.buildOrderRow(m, this.buildQtyControl(m)
+            // Con la scorta bassa resta comunque da richiedere: non c'è nulla da togliere
+            + (this.needsReorder(m) ? '' : this.buildTrashButton(`app.removeFromList('${m.sharedId}')`, 'Rimuovi')))).join('');
+        return this.buildOrderBox('rx', 'Con ricetta: da richiedere al medico', rows + this.buildDoctorRequest(profile, meds));
+    },
+    // Liberi: quelli in esaurimento e quelli già nella lista da banco
+    buildFreeBox(profile) {
+        const meds = this.pickMeds(profile, m => m.prescription === false && !m.isOrdered && (m.isOTCOrdered || this.needsReorder(m)));
+        if (meds.length === 0) return '';
+        const missing = meds.filter(m => !m.isOTCOrdered);
+        const rows = meds.map(m => m.isOTCOrdered
+            ? this.buildOrderRow(m, `<span class="text-xs font-bold text-emerald-700 mr-auto"><i class="fa-solid fa-check mr-1"></i>Nella lista da banco: ${this.getOrderQty(m)} conf.</span>`)
+            : this.buildOrderRow(m, this.buildQtyControl(m)
+                + `<button onclick="app.addToOTCList('${m.sharedId}')" class="h-9 px-3 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 font-bold text-xs"><i class="fa-solid fa-plus mr-1"></i> In lista</button>`)).join('');
+        const buttons = (missing.length > 1 ? `<button onclick="app.addAllToOTCList('${profile.id}')" class="w-full mt-2 py-2.5 rounded-lg bg-indigo-600 text-white font-bold text-xs">Metti tutti nella lista da banco</button>` : '')
+            + (missing.length < meds.length ? '<button onclick="app.openPickList(\'otc\')" class="w-full mt-2 py-2.5 rounded-lg bg-white text-indigo-700 border border-indigo-200 font-bold text-xs">Apri Farmaci da Banco</button>' : '');
+        return this.buildOrderBox('otc', 'Liberi: da comprare senza ricetta', rows + buttons);
+    },
+    // In esaurimento o già in lista, ma senza sapere se serve la ricetta
+    buildAskBox(profile) {
+        const meds = this.pickMeds(profile, m => this.isUnspecified(m) && !m.isOrdered && (m.isOTCOrdered || this.needsReorder(m)));
+        if (meds.length === 0) return '';
+        return this.buildOrderBox('ask', 'Serve la ricetta?', meds.map(m => `<div class="py-2.5 border-b border-slate-100 last:border-0">
+            <p class="font-bold text-slate-800 text-sm break-words">${this.escapeHTML(m.name)}</p>
+            <p class="text-xs text-slate-500">${this.describeStock(m)}</p>${this.buildPrescriptionButtons(m)}</div>`).join(''));
+    },
+    buildArrivingBox(profile) {
+        const meds = this.pickMeds(profile, m => m.isOrdered);
+        if (meds.length === 0) return '';
+        const note = '<p class="text-xs text-slate-500 pt-2">Tocca "Ricevi" quando li ritiri: la scorta si aggiorna.</p>';
+        return this.buildOrderBox('arriving', 'Richiesti, in arrivo', note + meds.map(m => this.buildOrderRow(m,
+            `<span class="mr-auto text-xs font-bold text-slate-600">${this.getOrderQty(m)} conf.</span>`
+            + this.buildTrashButton(`app.askConfirmRestore('${m.sharedId}')`, 'Annulla la richiesta') + this.buildReceiveButton(m),
+            m.prescription === true ? 'Con ricetta' : (m.prescription === false ? 'Libero' : ''))).join(''));
+    },
+    addToOTCList(sharedId) {
+        this.updateOrder(sharedId, { isOTCOrdered: true });
+    },
+    addAllToOTCList(profileId) {
+        const profile = this.data.profiles.find(p => p.id === profileId);
+        if (!profile) return;
+        profile.meds.forEach(m => { if (m.prescription === false && this.needsReorder(m)) m.isOTCOrdered = true; });
+        this.saveData();
+        this.refreshOrderViews();
+    },
+
+    // --- RICHIESTA AL MEDICO ---
+    // Testo precompilato del messaggio WhatsApp
+    buildOrderMessage(profile, meds) {
+        // Se il nome contiene già il titolo ("Dott. Rossi", "Dott.ssa Bianchi", "Dr. Verdi") non lo ripete
+        const docName = ((profile.doctor && profile.doctor.name) || '').trim();
+        const hasTitle = /^(dott|dottor|dottoressa|dr|dr\.ssa|prof)\b/i.test(docName);
+        const list = meds.map(m => `- ${m.name}${this.getOrderQty(m) > 1 ? ` (${this.getOrderQty(m)} confezioni)` : ''}\n`).join('');
+        return `👋 Buongiorno ${hasTitle ? docName : ('Dott. ' + docName).trim()},\n`
+            + `Sono ${profile.name}, avrei bisogno della ricetta per i seguenti farmaci:\n\n${list}\nGrazie mille.`;
+    },
+    buildDoctorRequest(profile, meds) {
+        const doctor = profile.doctor || {};
+        const phone = String(doctor.phoneMobile || doctor.phoneStudio || '').replace(/[^0-9+]/g, '');
+        const full = 'block w-full mt-2 py-2.5 rounded-lg font-bold text-xs text-center';
+        let html = '';
+        if (doctor.phoneWa) {
+            html += `<div data-request>
+                <button onclick="app.toggleOrderEditor(this)" class="${full} bg-green-600 text-white"><i class="fa-brands fa-whatsapp mr-1"></i> Prepara messaggio per il medico</button>
+                <div class="hidden mt-2">
+                    <textarea rows="8" aria-label="Messaggio per il medico" class="w-full p-2 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-green-500 outline-none resize-none text-slate-700">${this.escapeHTML(this.buildOrderMessage(profile, meds))}</textarea>
+                    <div class="grid grid-cols-2 gap-2 mt-1">
+                        <button onclick="app.toggleOrderEditor(this)" class="py-2.5 bg-white text-slate-600 border border-slate-300 rounded-lg font-bold text-xs">Annulla</button>
+                        <button onclick="app.sendCustomOrder('${profile.id}', this)" class="py-2.5 bg-green-600 text-white rounded-lg font-bold text-xs"><i class="fa-regular fa-paper-plane mr-1"></i> Invia</button>
+                    </div>
+                </div>
+            </div>`;
+        } else {
+            if (phone) html += `<a href="tel:${phone}" class="${full} bg-teal-600 text-white"><i class="fa-solid fa-phone mr-1"></i> Chiama il medico</a>`;
+            html += `<button onclick="app.addDoctorNumber('${profile.id}')" class="${full} bg-white text-slate-700 border border-slate-300"><i class="fa-brands fa-whatsapp mr-1"></i> Aggiungi il numero WhatsApp del medico</button>`;
+        }
+        return html + `<button onclick="app.markAsRequested('${profile.id}')" class="${full} bg-rose-50 text-rose-700 border border-rose-200">Ricetta già richiesta</button>`;
+    },
+    addDoctorNumber(profileId) {
+        this.closeModal('modal-otc-list');
+        this.closeModal('modal-shopping-list');
+        this.openDoctorModal(profileId);
+    },
+    // Mostra il messaggio al posto del pulsante, e viceversa
+    toggleOrderEditor(btn) {
+        [...btn.closest('[data-request]').children].forEach(el => el.classList.toggle('hidden'));
+    },
+    sendCustomOrder(profileId, btn) {
+        const profile = this.data.profiles.find(p => p.id === profileId);
+        if (!profile) return;
+        const text = btn.closest('[data-request]').querySelector('textarea').value;
+        window.open(`https://wa.me/${this.toWhatsAppNumber(profile.doctor.phoneWa)}?text=${encodeURIComponent(text)}`, '_blank');
+        this.markAsRequested(profileId);
+    },
+    // I farmaci da richiedere del profilo passano tra quelli in arrivo
+    markAsRequested(profileId) {
+        const profile = this.data.profiles.find(p => p.id === profileId);
+        if (!profile) return;
+        profile.meds.filter(m => this.isToRequest(m)).forEach(m => {
+            m.isOrdered = true;
+            m.isOTCOrdered = false;
         });
+        this.saveData();
+        this.refreshOrderViews();
+    },
+    askConfirmRestore(sharedId) {
+        const found = this.findBySharedId(sharedId);
+        if (!found) return;
+        this.showConfirm("Annulla richiesta", `Togliere <b>${this.escapeHTML(found.med.name)}</b> dai farmaci in arrivo?<br>Se la scorta è bassa tornerà tra quelli da ordinare.`,
+            () => this.updateOrder(sharedId, { isOrdered: false }));
+    },
 
-        if (count === 0) return "Tutte le scorte sono sufficienti o i farmaci sono già stati ordinati! ✅";
-
-        text += "--------------------------\nGenerato con MedicinePro";
-        return text;
+    // --- COPIA E CONDIVIDI ---
+    getShoppingListText() {
+        const GROUPS = [
+            ['Con ricetta', m => this.isToRequest(m)],
+            ['Liberi', m => m.prescription === false && !m.isOrdered && (m.isOTCOrdered || this.needsReorder(m))],
+            ['Da specificare', m => this.isUnspecified(m) && !m.isOrdered && (m.isOTCOrdered || this.needsReorder(m))]
+        ];
+        const people = this.data.profiles.map(profile => {
+            const parts = GROUPS.map(([title, test]) => {
+                const meds = this.pickMeds(profile, test);
+                return meds.length ? `_${title}_\n` + meds.map(m => this.orderLine(m)).join('') : '';
+            }).filter(Boolean);
+            return parts.length ? `👤 *${profile.name}*\n${parts.join('')}\n` : '';
+        }).join('');
+        if (!people) return "Tutte le scorte sono sufficienti o i farmaci sono già stati ordinati! ✅";
+        return `🛒 *LISTA FARMACI* 🛒\n\n${people}--------------------------\nGenerato con MedicinePro`;
+    },
+    orderLine(m) {
+        return `- ${m.name}${this.getOrderQty(m) > 1 ? ` (x${this.getOrderQty(m)})` : ''}\n`;
     },
     copyShoppingList() {
-        const text = this.getShoppingListText();
-        navigator.clipboard.writeText(text).then(() => {
+        navigator.clipboard.writeText(this.getShoppingListText()).then(() => {
             this.showAlert("Copiato", "La lista completa è stata copiata negli appunti!");
         }).catch(err => {
             console.error('Errore copia', err);
@@ -602,90 +378,97 @@ Object.assign(app, {
         });
     },
     shareShoppingList() {
-        const text = this.getShoppingListText();
         if (navigator.share) {
-            navigator.share({
-                title: 'Lista Farmacia',
-                text: text
-            }).catch(console.error);
+            navigator.share({ title: 'Lista Farmaci', text: this.getShoppingListText() }).catch(() => { /* condivisione annullata */ });
         } else {
             this.copyShoppingList();
         }
     },
-    // --- NUOVE FUNZIONI PER MODIFICA MESSAGGIO ---
 
-    toggleOrderEditor(profileId) {
-        const btn = document.getElementById(`btn-prep-${profileId}`);
-        const editor = document.getElementById(`editor-${profileId}`);
+    // --- FARMACI CON RICETTA ('rx') E FARMACI DA BANCO ('otc'): stessa finestra ---
+    pickKind: 'otc',
 
-        if (editor.classList.contains('hidden')) {
-            // Mostra editor, nascondi bottone grande
-            editor.classList.remove('hidden');
-            btn.classList.add('hidden');
-        } else {
-            // Nascondi editor, mostra bottone grande
-            editor.classList.add('hidden');
-            btn.classList.remove('hidden');
+    openPickList(kind) {
+        this.pickKind = kind;
+        document.getElementById('otc-search').value = '';
+        this.renderPickList();
+        this.showModal('modal-otc-list');
+        document.getElementById('pick-body').scrollTop = 0;
+    },
+    renderPickList() {
+        const rx = this.pickKind === 'rx';
+        document.getElementById('pick-header').className = `p-4 border-b flex justify-between items-center shrink-0 ${rx ? 'bg-rose-50 border-rose-100' : 'bg-indigo-50 border-indigo-100'}`;
+        document.getElementById('pick-icon').className = `w-10 h-10 rounded-full flex items-center justify-center border ${rx ? 'bg-rose-100 text-rose-600 border-rose-200' : 'bg-indigo-100 text-indigo-600 border-indigo-200'}`;
+        document.getElementById('pick-icon').innerHTML = `<i class="fa-solid ${rx ? 'fa-file-prescription' : 'fa-basket-shopping'}"></i>`;
+        document.getElementById('pick-title').textContent = rx ? 'Farmaci con Ricetta' : 'Farmaci da Banco';
+        document.getElementById('pick-subtitle').textContent = rx ? 'Richieste al medico' : 'Senza ricetta';
+        document.getElementById('pick-notice').innerHTML = this.buildUnspecifiedNotice();
+        document.getElementById('pick-active').innerHTML = rx ? this.buildRxActive() : this.buildOTCActive();
+
+        const all = this.data.profiles.flatMap(p => this.pickMeds(p, m => m.prescription === rx).map(med => ({ med, profile: p })))
+            .sort((a, b) => a.med.name.localeCompare(b.med.name));
+        document.getElementById('otc-all-list').innerHTML = all.map(({ med, profile }) => {
+            const state = med.isOrdered ? 'In arrivo' : (med.isOTCOrdered || this.isToRequest(med) ? 'In lista' : '');
+            return `<button onclick="app.openOTCPurchaseModal('${med.id}')" data-name="${this.escapeHTML(med.name)}" class="otc-item w-full text-left bg-white border border-slate-200 rounded-xl p-3 flex items-center gap-3">
+                <span class="flex-1 min-w-0"><span class="block font-bold text-slate-700 text-sm break-words">${this.escapeHTML(med.name)}</span>
+                <span class="block text-xs text-slate-500">${[this.escapeHTML(profile.nickname || profile.name), this.describeStock(med)].filter(Boolean).join(' • ')}</span></span>
+                ${state ? `<span class="text-xs font-bold text-emerald-700 shrink-0">${state}</span>` : '<i class="fa-solid fa-plus text-slate-400 text-xs"></i>'}
+            </button>`;
+        }).join('') || `<p class="text-center text-slate-500 text-xs py-4">${rx ? 'Nessun farmaco segnato "con ricetta".' : 'Nessun farmaco segnato come libero.'}</p>`;
+        this.filterOTCList();
+    },
+    buildRxActive() {
+        return this.data.profiles.map(profile => {
+            const boxes = this.buildRequestBox(profile)
+                + this.buildArrivingBox({ ...profile, meds: profile.meds.filter(m => m.prescription === true) });
+            return boxes ? `<section class="mb-4">${this.buildProfileTitle(profile)}${boxes}</section>` : '';
+        }).join('');
+    },
+    buildOTCActive() {
+        const lists = this.data.profiles.map(profile => {
+            const meds = this.pickMeds(profile, m => this.isInOTCList(m));
+            if (meds.length === 0) return '';
+            return this.buildProfileTitle(profile) + this.buildOrderBox('otc', 'Da comprare', meds.map(m => this.buildOrderRow(m,
+                this.buildQtyControl(m) + this.buildTrashButton(`app.removeFromList('${m.sharedId}')`, 'Rimuovi') + this.buildReceiveButton(m))).join(''));
+        }).join('');
+        if (!lists) return '';
+        return lists + `<div class="grid grid-cols-2 gap-2 mb-2">
+            <button onclick="app.shareOTCListWhatsApp()" class="py-2.5 bg-green-600 text-white font-bold rounded-lg text-xs"><i class="fa-brands fa-whatsapp mr-1"></i> Prepara Messaggio</button>
+            <button onclick="app.openPharmacyMode()" class="py-2.5 bg-indigo-600 text-white font-bold rounded-lg text-xs"><i class="fa-solid fa-expand mr-1"></i> Al Banco</button>
+        </div>`;
+    },
+    filterOTCList() {
+        const term = document.getElementById('otc-search').value.trim().toLowerCase();
+        document.querySelectorAll('.otc-item').forEach(item => item.classList.toggle('hidden', !item.dataset.name.toLowerCase().includes(term)));
+    },
+    openOTCPurchaseModal(medId) {
+        const med = this.data.profiles.flatMap(p => p.meds).find(m => m.id === medId);
+        if (!med) return;
+        if (med.isOrdered) {
+            this.showAlert("In arrivo", `${med.name} è già stato richiesto.\nTocca "Ricevi" quando lo ritiri.`);
+            return;
         }
+        document.getElementById('otc-detail-name').textContent = med.name;
+        document.getElementById('otc-detail-form').textContent = med.category || "Forma non specificata";
+        document.getElementById('otc-detail-dose').textContent = med.dose || "N/D";
+        document.getElementById('otc-detail-usage').textContent = med.usage || "Nessuna descrizione disponibile.";
+        document.getElementById('otc-qty-input').value = this.getOrderQty(med);
+        document.getElementById('btn-confirm-otc-buy').onclick = () => this.confirmOTCPurchase(med.sharedId);
+        this.showModal('modal-otc-detail');
     },
-    sendCustomOrder(profileId) {
-        const profile = this.data.profiles.find(p => p.id === profileId);
-        if (!profile) return;
-
-        // 1. Recupera il testo modificato dall'utente
-        const customText = document.getElementById(`msg-area-${profileId}`).value;
-
-        // 2. Prepara il numero WhatsApp
-        const phone = this.toWhatsAppNumber(profile.doctor.phoneWa);
-
-        // 3. Invia (apre WhatsApp)
-        const url = `https://wa.me/${phone}?text=${encodeURIComponent(customText)}`;
-        window.open(url, '_blank');
-
-        // 4. Marca i farmaci come ordinati
-        const medsToOrder = profile.meds.filter(m => this.needsReorder(m));
-        medsToOrder.forEach(m => {
-            m.isOrdered = true;
-        });
-
-        this.saveData();
-
-        // 5. Aggiorna interfaccia (ritardo per UX)
-        setTimeout(() => {
-            this.openShoppingListModal();
-        }, 500);
+    adjustOTCQty(delta) {
+        const input = document.getElementById('otc-qty-input');
+        input.value = Math.max(1, (parseInt(input.value) || 1) + delta);
     },
-    restoreFromOrdered(medId) {
-        // 1. Trova il farmaco originale per ottenere il suo sharedId
-        let targetSharedId = null;
-
-        // Cerchiamo l'ID condiviso scandagliando i profili
-        for (const profile of this.data.profiles) {
-            const found = profile.meds.find(m => m.id === medId);
-            if (found) {
-                targetSharedId = found.sharedId;
-                break;
-            }
-        }
-
-        if (!targetSharedId) return;
-
-        // 2. Ripristina TUTTE le istanze con quello sharedId in TUTTI i profili
-        let restoredCount = 0;
-        this.data.profiles.forEach(profile => {
-            profile.meds.forEach(med => {
-                // Se ha lo stesso sharedId ed è marcato come ordinato -> Ripristina
-                if (med.sharedId === targetSharedId && med.isOrdered) {
-                    med.isOrdered = false;
-                    restoredCount++;
-                }
-            });
-        });
-
-        // 3. Salva e Aggiorna
-        this.saveData();
-        this.openShoppingListModal(); // Ricarica la lista
+    confirmOTCPurchase(sharedId) {
+        const qty = Math.max(1, parseInt(document.getElementById('otc-qty-input').value) || 1);
+        this.closeModal('modal-otc-detail');
+        document.getElementById('otc-search').value = '';
+        this.updateOrder(sharedId, { isOTCOrdered: true, otcOrderQty: qty });
+        document.getElementById('pick-body').scrollTop = 0; // in alto c'è la lista appena aggiornata
     },
+
+    // --- RICEZIONE ---
     calculateTotalStock() {
         const blisters = parseFloat(document.getElementById('med-blister-count').value);
         const pills = parseFloat(document.getElementById('med-pills-per-blister').value);
@@ -705,322 +488,94 @@ Object.assign(app, {
         }
     },
     receiveMedication(medId) {
-        // 1. Trova il farmaco
-        let foundMed = null;
-        for (const p of this.data.profiles) {
-            foundMed = p.meds.find(m => m.id === medId);
-            if (foundMed) break;
-        }
+        const med = this.data.profiles.flatMap(p => p.meds).find(m => m.id === medId);
+        if (!med) return;
 
-        if (!foundMed) return;
-
-        // 2. Calcola il contenuto di UNA scatola
-        let oneBoxContent = 0;
-        let configText = "";
-
-        if (foundMed.blisterCount && foundMed.blisterCount > 0 && foundMed.pillsPerBlister && foundMed.pillsPerBlister > 0) {
-            oneBoxContent = foundMed.blisterCount * foundMed.pillsPerBlister;
-            configText = `${foundMed.blisterCount} blister × ${foundMed.pillsPerBlister} compresse\n= ${oneBoxContent} unità per scatola`;
+        // Contenuto di UNA scatola
+        let oneBoxContent, configText;
+        if (med.blisterCount > 0 && med.pillsPerBlister > 0) {
+            oneBoxContent = med.blisterCount * med.pillsPerBlister;
+            configText = `${med.blisterCount} blister × ${med.pillsPerBlister} compresse\n= ${oneBoxContent} unità per scatola`;
         } else {
             // Fallback se non configurato
-            oneBoxContent = foundMed.minQty > 0 ? Math.max(20, foundMed.minQty * 2) : 20;
+            oneBoxContent = med.minQty > 0 ? Math.max(20, med.minQty * 2) : 20;
             configText = `Configurazione standard (non impostata)\n= ${oneBoxContent} unità per scatola`;
         }
 
-        // 3. Salva i dati temporanei per il modale
-        this.tempReceiveData = {
-            medId: medId,
-            sharedId: foundMed.sharedId,
-            oneBoxContent: oneBoxContent
-        };
-
-        // 3.1. Se è un ordine OTC, preimposta la quantità
-        let defaultQty = 1;
-        if (foundMed.isOTCOrdered && foundMed.otcOrderQty) {
-            defaultQty = foundMed.otcOrderQty;
-        }
-        document.getElementById('receive-qty-input').value = defaultQty;
-        // --------------------
-
-        // 4. Popola e Apri il Modale
-        document.getElementById('receive-med-name').textContent = foundMed.name;
+        this.tempReceiveData = { sharedId: med.sharedId, oneBoxContent };
+        document.getElementById('receive-qty-input').value = this.getOrderQty(med);
+        document.getElementById('receive-med-name').textContent = med.name;
         document.getElementById('receive-config-info').innerText = configText; // innerText gestisce \n
-
         this.showModal('modal-receive');
     },
-    // --- FUNZIONI PER IL MODALE RICEZIONE ---
-
-    // Questa è la funzione che fa funzionare i tasti + e -
     adjustReceiveQty(delta) {
         const input = document.getElementById('receive-qty-input');
-        if (!input) return;
-
-        // Prendi il valore attuale (o 1 se vuoto)
-        let val = parseInt(input.value) || 1;
-
-        // Aggiungi o sottrai (delta è +1 o -1)
-        val += delta;
-
-        // Non scendere mai sotto 1
-        if (val < 1) val = 1;
-
-        // Aggiorna l'input
-        input.value = val;
+        input.value = Math.max(1, (parseInt(input.value) || 1) + delta);
     },
-    // Questa è la funzione che conferma l'arrivo della merce
     confirmReceive() {
-        // Controllo sicurezza
-        if (!this.tempReceiveData) {
-            this.closeModal('modal-receive');
-            return;
-        }
-
-        const inputVal = parseInt(document.getElementById('receive-qty-input').value);
-        const numBoxes = (isNaN(inputVal) || inputVal < 1) ? 1 : inputVal;
-
-        const oneBoxContent = this.tempReceiveData.oneBoxContent;
-        const targetSharedId = this.tempReceiveData.sharedId;
-        const totalToAdd = oneBoxContent * numBoxes;
-
-        // Aggiorna le scorte
-        this.data.profiles.forEach(p => {
-            p.meds.forEach(m => {
-                if (m.sharedId === targetSharedId) {
-                    const currentQty = parseFloat(m.boxQty) || 0;
-                    m.boxQty = currentQty + totalToAdd;
-
-                    // MODIFICA: Resetta ENTRAMBI i flag di ordine
-                    m.isOrdered = false;      // Rimuove da "Lista Spesa"
-                    m.isOTCOrdered = false;   // Rimuove da "Farmaci da Banco"
-                }
-            });
-        });
-
-        this.saveData();
         this.closeModal('modal-receive');
-
-        // Aggiorna entrambe le liste (se aperte) per riflettere il cambiamento
-        if (!document.getElementById('modal-shopping-list').classList.contains('hidden')) {
-            this.openShoppingListModal();
-        }
-        if (!document.getElementById('modal-otc-list').classList.contains('hidden')) {
-            this.renderOTCList();
-        }
-
-        this.showAlert(
-            "Magazzino Aggiornato",
-            `Ho aggiunto ${totalToAdd} unità (${numBoxes} scatole) al magazzino.`
-        );
-
+        const data = this.tempReceiveData;
         this.tempReceiveData = null;
-    },
-    // --- NUOVA FUNZIONE DI CONFERMA ANNULLAMENTO ---
-    askConfirmRestore(medId) {
-        // 1. Trova il nome del farmaco per un messaggio chiaro
-        let medName = "questo farmaco";
-        for (const p of this.data.profiles) {
-            const found = p.meds.find(m => m.id === medId);
-            if (found) {
-                medName = found.name;
-                break;
-            }
-        }
+        const found = data && this.findBySharedId(data.sharedId);
+        if (!found) return;
 
-        // 2. Conferma standard (non clonare #confirm-btn-yes: romperebbe le conferme successive)
-        this.showConfirm(
-            "Annulla Ordine",
-            `Vuoi rimuovere <b>${app.escapeHTML(medName)}</b> dai farmaci in arrivo?<br>Tornerà nella lista "Da Ordinare".`,
-            () => this.restoreFromOrdered(medId)
-        );
-    },
-    // --- NUOVA FUNZIONE PER ACQUISTO DA BANCO ---
-    markAsOrderedDirectly(profileId) {
-        const profile = this.data.profiles.find(p => p.id === profileId);
-        if (!profile) return;
-
-        // Trova i farmaci in lista "Da Ordinare"
-        const medsToOrder = profile.meds.filter(m => this.needsReorder(m));
-
-        if (medsToOrder.length === 0) return;
-
-        // Marcali tutti come ordinati
-        medsToOrder.forEach(m => {
-            m.isOrdered = true;
+        const numBoxes = Math.max(1, parseInt(document.getElementById('receive-qty-input').value) || 1);
+        const totalToAdd = data.oneBoxContent * numBoxes;
+        this.updateOrder(data.sharedId, {
+            boxQty: (parseFloat(found.med.boxQty) || 0) + totalToAdd,
+            isOrdered: false, isOTCOrdered: false, otcOrderQty: 1
         });
-
-        this.saveData();
-
-        // Aggiorna interfaccia con piccolo ritardo per effetto visivo
-        setTimeout(() => {
-            this.openShoppingListModal();
-        }, 200);
-
-        // Feedback opzionale
-        this.showAlert("Spostati", "I farmaci sono stati spostati nella lista 'In Arrivo'.");
+        this.showAlert("Magazzino Aggiornato",
+            `Ho aggiunto ${totalToAdd} unità (${numBoxes} ${numBoxes === 1 ? 'scatola' : 'scatole'}) al magazzino.`);
     },
-    adjustOTCQty(delta) {
-        const input = document.getElementById('otc-qty-input');
-        let val = parseInt(input.value) || 1;
-        val += delta;
-        if (val < 1) val = 1;
-        input.value = val;
-    },
-    // --- FUNZIONI MODALITÀ FARMACIA E WHATSAPP ---
 
-    getOTCListText() {
-        let text = "💊 *LISTA FARMACI DA ACQUISTARE* 💊\n\n";
-        let count = 0;
-        let medsToBuy = [];
-
-        // Usiamo un Set per tracciare gli ID univoci ed evitare duplicati
-        let seenIds = new Set();
-
-        // Cerca tutti i farmaci con isOTCOrdered = true
-        this.data.profiles.forEach(p => {
-            p.meds.forEach(m => {
-                // MODIFICA QUI: Aggiungi solo se è ordinato E se non l'abbiamo già messo in lista
-                if (m.isOTCOrdered && !seenIds.has(m.sharedId)) {
-                    medsToBuy.push(m);
-                    seenIds.add(m.sharedId); // Segniamo questo farmaco come "preso"
-                }
-            });
-        });
-
-        if (medsToBuy.length === 0) return null;
-
-        // Ordina alfabeticamente
-        medsToBuy.sort((a, b) => a.name.localeCompare(b.name));
-
-        // Genera il testo per WhatsApp
-        medsToBuy.forEach(m => {
-            const qty = m.otcOrderQty || 1;
-            text += `- ${m.name}`;
-            if (qty > 1) text += ` (x${qty})`;
-            if (m.type) text += ` [${m.type}]`; // Mostra categoria
-            text += "\n";
-            count++;
-        });
-
-        text += "\nGrazie!";
-        return { text, count, medsToBuy }; // Ritorna l'array pulito senza duplicati
-    },
+    // --- FARMACIA: messaggio e schermata "Al Banco" (solo farmaci liberi) ---
     shareOTCListWhatsApp() {
-        let text = "💊 *LISTA FARMACI DA ACQUISTARE* 💊\n\n";
-        let totalItems = 0;
-
-        this.data.profiles.forEach(profile => {
-            // Filtro duplicati anche per WhatsApp
-            const uniqueMeds = [];
-            const seenIds = new Set();
-
-            profile.meds.forEach(m => {
-                if (m.isOTCOrdered && !seenIds.has(m.sharedId)) {
-                    uniqueMeds.push(m);
-                    seenIds.add(m.sharedId);
-                }
-            });
-
-            if (uniqueMeds.length > 0) {
-                text += `👤 *${profile.name}*\n`;
-                uniqueMeds.forEach(m => {
-                    const qty = m.otcOrderQty || 1;
-                    text += `- ${m.name}`;
-                    if (qty > 1) text += ` (x${qty})`;
-                    if (m.type) text += ` [${m.type}]`;
-                    text += "\n";
-                    totalItems++;
-                });
-                text += "\n";
-            }
-        });
-
-        if (totalItems === 0) {
+        const people = this.data.profiles.map(profile => {
+            const meds = this.pickMeds(profile, m => this.isInOTCList(m));
+            return meds.length ? `👤 *${profile.name}*\n${meds.map(m => this.orderLine(m)).join('')}\n` : '';
+        }).join('');
+        if (!people) {
             this.showAlert("Lista Vuota", "Non hai selezionato nessun farmaco da acquistare.");
             return;
         }
-
-        text += "Grazie!";
-        const url = `https://wa.me/?text=${encodeURIComponent(text)}`;
-        window.open(url, '_blank');
+        const text = `💊 *LISTA FARMACI DA ACQUISTARE* 💊\n\n${people}Grazie!`;
+        window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank');
     },
     openPharmacyMode() {
-        const data = this.getOTCListText();
-        const container = document.getElementById('pharmacy-view-content');
-        container.innerHTML = '';
-
-        if (!data || data.count === 0) {
-            this.showAlert("Lista Vuota", "Aggiungi dei farmaci alla lista manuale prima di andare in farmacia.");
+        const meds = this.data.profiles.flatMap(p => this.pickMeds(p, m => this.isInOTCList(m)))
+            .sort((a, b) => a.name.localeCompare(b.name));
+        if (meds.length === 0) {
+            this.showAlert("Lista Vuota", "Aggiungi dei farmaci a \"Farmaci da Banco\" prima di andare in farmacia.");
             return;
         }
-
-        // Genera la lista con grafica grande e leggibile
-        data.medsToBuy.forEach(med => {
-            const qty = med.otcOrderQty || 1;
-
-            const div = document.createElement('div');
-            div.className = "bg-white p-5 rounded-2xl border-l-8 border-indigo-500 shadow-sm flex justify-between items-center";
-
-            // MODIFICA QUI: Sostituito category/dose con med.type (Categoria Terapeutica)
-            div.innerHTML = `
-
-                                                            <div>
-
-                                                                <h2 class="text-2xl font-bold text-slate-800 leading-tight mb-1">${app.escapeHTML(med.name)}</h2>
-
-                                                                <p class="text-slate-500 font-medium text-sm uppercase tracking-wide">
-
-                                                                    ${app.escapeHTML(med.type || 'Categoria non specificata')}
-
-                                                                </p>
-
-                                                            </div>
-
-                                                            <div class="flex flex-col items-center justify-center bg-indigo-50 text-indigo-700 w-16 h-16 rounded-xl border border-indigo-100 shrink-0 ml-4">
-
-                                                                <span class="text-xs font-bold uppercase opacity-70">Qta</span>
-
-                                                                <span class="text-3xl font-black">${qty}</span>
-
-                                                            </div>
-
-                                                        `;
-            container.appendChild(div);
-        });
-
+        // Grafica grande e leggibile: lo schermo si mostra al farmacista
+        document.getElementById('pharmacy-view-content').innerHTML = meds.map(med => `
+            <div class="bg-white p-5 rounded-2xl border-l-8 border-indigo-500 shadow-sm flex justify-between items-center">
+                <div class="min-w-0">
+                    <h2 class="text-2xl font-bold text-slate-800 leading-tight mb-1 break-words">${this.escapeHTML(med.name)}</h2>
+                    <p class="text-slate-500 font-medium text-sm uppercase tracking-wide">${this.escapeHTML(med.type || 'Categoria non specificata')}</p>
+                </div>
+                <div class="flex flex-col items-center justify-center bg-indigo-50 text-indigo-700 w-16 h-16 rounded-xl border border-indigo-100 shrink-0 ml-4">
+                    <span class="text-xs font-bold uppercase opacity-70">Qta</span>
+                    <span class="text-3xl font-black">${this.getOrderQty(med)}</span>
+                </div>
+            </div>`).join('');
         this.showModal('modal-pharmacy-view');
     },
+
+    // --- GESTIONE FARMACI: numeri sotto i pulsanti ---
     updateShoppingBtnState() {
-        const subtitleEl = document.getElementById('shopping-btn-subtitle');
-        if (!subtitleEl) return;
+        const low = this.countMeds(m => !m.isOrdered && (m.isOTCOrdered || this.needsReorder(m)));
+        const arriving = this.countMeds(m => m.isOrdered);
+        const request = this.countMeds(m => this.isToRequest(m));
+        const rxArriving = this.countMeds(m => m.prescription === true && m.isOrdered);
+        const otc = this.countMeds(m => this.isInOTCList(m));
+        const describe = (parts, none) => parts.filter(([n]) => n > 0).map(([n, text]) => `${n} ${text}`).join(' • ') || none;
 
-        let hasItems = false;
-
-        // Controlla se c'è almeno un farmaco da ordinare O in arrivo
-        for (const p of this.data.profiles) {
-            for (const m of p.meds) {
-                // Caso 1: Da ordinare (Sotto scorta E non già ordinato)
-                if (this.needsReorder(m)) {
-                    hasItems = true;
-                    break;
-                }
-                // Caso 2: Già ordinato (In arrivo)
-                if (m.isOrdered) {
-                    hasItems = true;
-                    break;
-                }
-            }
-            if (hasItems) break;
-        }
-
-        // Imposta il testo in base al risultato
-        if (hasItems) {
-            subtitleEl.textContent = "Farmaci in esaurimento o in arrivo";
-            subtitleEl.classList.remove('text-slate-400');
-            subtitleEl.classList.add('text-emerald-600/70'); // Colore verde (attivo)
-        } else {
-            subtitleEl.textContent = "Non ci sono farmaci da acquistare o in arrivo";
-            subtitleEl.classList.remove('text-emerald-600/70');
-            subtitleEl.classList.add('text-slate-400'); // Colore grigio (spento)
-        }
+        document.getElementById('shopping-btn-subtitle').textContent = describe([[low, 'da ordinare'], [arriving, 'in arrivo']], 'Niente da ordinare');
+        document.getElementById('rx-btn-subtitle').textContent = describe([[request, 'da richiedere'], [rxArriving, 'in arrivo']], 'Nessuna richiesta');
+        document.getElementById('otc-btn-subtitle').textContent = describe([[otc, 'da comprare']], 'Lista vuota');
+        document.getElementById('management-notice').innerHTML = this.buildUnspecifiedNotice();
     }
 });
