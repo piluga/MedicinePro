@@ -17,28 +17,94 @@ Object.assign(app, {
 
         this.showModal('modal-frequency');
     },
+    // Nome e icona di ogni frequenza nel modulo del farmaco
+    FREQUENCIES: {
+        daily: { label: 'Ogni Giorno', icon: 'fa-solid fa-calendar-day text-blue-500' },
+        alternate: { label: 'Giorni Alterni', icon: 'fa-solid fa-calendar-days text-orange-500' },
+        weekly: { label: 'Settimanale', icon: 'fa-solid fa-calendar-week text-emerald-500' },
+        monthly: { label: 'Mensile', icon: 'fa-solid fa-calendar text-purple-500' }
+    },
     selectFrequency(val) {
-        document.getElementById('med-frequency').value = val;
-
-        // Aggiorna Display nel form
-        const displayTxt = document.getElementById('freq-text-display');
-        const displayIcon = document.getElementById('freq-icon-display');
-
-        if (val === 'daily') {
-            displayTxt.textContent = "Ogni Giorno";
-            displayIcon.className = "fa-solid fa-calendar-day text-blue-500";
-        } else {
-            displayTxt.textContent = "Giorni Alterni";
-            displayIcon.className = "fa-solid fa-calendar-days text-orange-500";
-        }
-
-        // Aggiorna anteprime se necessario usando la nuova funzione dinamica
-        const startDate = document.getElementById('med-start-date')?.value || null;
-        if (startDate) {
-            this.refreshTherapyUI();
-        }
-
+        document.getElementById('med-frequency').value = this.FREQUENCIES[val] ? val : 'daily';
+        this.refreshTherapyUI();
         this.closeModal('modal-frequency');
+    },
+    // Testi del modulo che dipendono da frequenza, data di inizio e giorni scelti
+    updateFrequencyUI() {
+        const frequency = document.getElementById('med-frequency').value;
+        const startDate = document.getElementById('med-start-date').value;
+        const { label, icon } = this.FREQUENCIES[frequency];
+        document.getElementById('freq-text-display').textContent = label;
+        document.getElementById('freq-icon-display').className = icon;
+
+        // Se non è ogni giorno, la durata è il numero di giorni in cui si prende il farmaco
+        document.getElementById('med-duration-label').textContent = frequency === 'daily' ? 'Durata (gg)' : 'Numero di assunzioni';
+
+        const hint = document.getElementById('freq-hint');
+        const days = this.selectedDays || [];
+        if (frequency === 'weekly') {
+            hint.textContent = startDate || days.length ? this.describeFrequency({ frequency, startDate, days })
+                : 'Indica la data di inizio o scegli i giorni più in basso.';
+        } else if (frequency === 'monthly') {
+            hint.textContent = startDate ? this.describeFrequency({ frequency, startDate })
+                : 'Indica la data di inizio: il farmaco sarà previsto lo stesso giorno di ogni mese.';
+        }
+        hint.classList.toggle('hidden', frequency !== 'weekly' && frequency !== 'monthly');
+
+        // Una volta al mese conta il giorno del mese, non quello della settimana
+        document.getElementById('med-days-section').classList.toggle('hidden', frequency === 'monthly');
+        document.getElementById('med-days-hint').textContent = frequency === 'weekly'
+            ? 'Nessun giorno selezionato = stesso giorno della settimana della data di inizio'
+            : 'Nessun giorno selezionato = Tutti i giorni';
+    },
+    // La frequenza in parole, per modulo, report ed esportazione
+    describeFrequency({ frequency, startDate, days }) {
+        if (frequency === 'monthly') {
+            if (!startDate) return 'Una volta al mese';
+            const day = this.parseLocalDate(startDate).getDate();
+            return `Il giorno ${day} di ogni mese` + (day > 28 ? ' (o l\'ultimo, se più corto)' : '');
+        }
+        if (Array.isArray(days) && days.length) {
+            const list = this.WEEKDAYS.slice(1).concat('Dom').filter(d => days.includes(d)).join(', ');
+            return frequency === 'weekly' ? `Ogni settimana: ${list}` : list;
+        }
+        if (frequency === 'weekly') {
+            return startDate ? 'Ogni ' + this.parseLocalDate(startDate).toLocaleDateString('it-IT', { weekday: 'long' }) : 'Una volta a settimana';
+        }
+        return frequency === 'alternate' ? 'A giorni alterni' : 'Tutti i giorni';
+    },
+    WEEKDAYS: ['Dom', 'Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab'],
+    weekdayOf(dateISO) {
+        return this.WEEKDAYS[this.parseLocalDate(dateISO).getDay()];
+    },
+    // La data è un giorno di assunzione, contando da startDate?
+    isFrequencyDay(frequency, startDate, days, dateISO) {
+        if (dateISO < startDate) return false;
+        const start = this.parseLocalDate(startDate);
+        const date = this.parseLocalDate(dateISO);
+        const diffDays = Math.round((date - start) / 86400000);
+
+        if (frequency === 'alternate') return diffDays % 2 === 0;
+        if (frequency === 'weekly') {
+            return Array.isArray(days) && days.length ? days.includes(this.weekdayOf(dateISO)) : diffDays % 7 === 0;
+        }
+        if (frequency === 'monthly') {
+            // Nei mesi più corti vale l'ultimo giorno (es. dal 31 gennaio al 28 febbraio)
+            const lastDay = new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
+            return date.getDate() === Math.min(start.getDate(), lastDay);
+        }
+        return true;
+    },
+    // Prossimo giorno previsto dopo oggi (null se non ce ne sono)
+    getNextScheduledDate(med) {
+        const today = this.getLocalDateString();
+        const d = this.parseLocalDate(med.startDate && med.startDate > today ? med.startDate : today);
+        for (let i = 0; i <= 62; i++) {
+            const iso = this.getLocalDateString(d);
+            if (iso > today && this.isScheduledOn(med, iso)) return iso;
+            d.setDate(d.getDate() + 1);
+        }
+        return null;
     },
     initTherapyMonthSwipe() {
         if (this.therapyMonthSwipeInitialized) return;
@@ -124,7 +190,8 @@ Object.assign(app, {
     // Il giorno è tra quelli scelti nel modulo aperto (nessuno scelto = tutti)
     isSelectedWeekday(dateIso) {
         if (!this.selectedDays || this.selectedDays.length === 0) return true;
-        return this.selectedDays.includes(['Dom', 'Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab'][this.parseLocalDate(dateIso).getDay()]);
+        if (document.getElementById('med-frequency').value === 'monthly') return true;
+        return this.selectedDays.includes(this.weekdayOf(dateIso));
     },
     toggleDayDetailTime(time) {
         const idx = this.editingDayTimes.indexOf(time);
@@ -253,37 +320,24 @@ Object.assign(app, {
             }
         }
     },
-    calculateEndDate(startDate, durationDays, frequency) {
+    // Ogni giorno: durata in giorni. Altre frequenze: durata = numero di giorni di assunzione
+    calculateEndDate(startDate, durationDays, frequency, days) {
         if (!startDate || !durationDays) return null;
 
-        const start = this.parseLocalDate(startDate);
-
-        // Caso giornaliero
-        if (frequency !== "alternate") {
-            const end = new Date(start);
-            end.setDate(start.getDate() + durationDays - 1);
-            return app.getLocalDateString(end);
+        const end = this.parseLocalDate(startDate);
+        if (!frequency || frequency === 'daily') {
+            end.setDate(end.getDate() + durationDays - 1);
+            return this.getLocalDateString(end);
         }
 
-        // Caso giorni alterni → durata = numero di dosi
         let doses = 0;
-        let offset = 0;
-
-        while (doses < durationDays) {
-            const d = new Date(start);
-            d.setDate(start.getDate() + offset);
-
-            if (offset % 2 === 0) {
-                doses++;
-            }
-
-            offset++;
+        for (let i = 0; i < this.MAX_THERAPY_DAYS; i++) {
+            if (this.isFrequencyDay(frequency, startDate, days, this.getLocalDateString(end)) && ++doses >= durationDays) break;
+            end.setDate(end.getDate() + 1);
         }
-
-        const end = new Date(start);
-        end.setDate(start.getDate() + offset - 1);
-        return app.getLocalDateString(end);
+        return this.getLocalDateString(end);
     },
+    MAX_THERAPY_DAYS: 36600, // circa 100 anni: un numero sbagliato non deve bloccare l'app
     calculateTherapyCountdown(med) {
         if (!med.startDate || !med.endDate) return null;
 
@@ -336,18 +390,7 @@ Object.assign(app, {
 
         // Se è fuori dal range temporale standard, è falso (a meno che non ci fosse un override positivo sopra)
         if (med.endDate && dateISO > med.endDate) return false;
-        if (dateISO < startDate) return false;
-
-        if (med.frequency !== "alternate") return true;
-
-        const start = this.parseLocalDate(startDate);
-        const today = this.parseLocalDate(dateISO);
-
-        const diffDays = Math.round(
-            (today - start) / (1000 * 60 * 60 * 24)
-        );
-
-        return diffDays % 2 === 0;
+        return this.isFrequencyDay(med.frequency, startDate, med.days, dateISO);
     },
     // --- SOSPENSIONE ---
     // med.suspensions = [{ from: 'AAAA-MM-GG', to: 'AAAA-MM-GG' | null }], uguale su tutte le
@@ -382,8 +425,7 @@ Object.assign(app, {
         }
         if (!this.isMedicationDay(med, dateISO)) return false;
         if (!Array.isArray(med.days) || med.days.length === 0) return true;
-        const dayMap = ['Dom', 'Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab'];
-        return med.days.includes(dayMap[this.parseLocalDate(dateISO).getDay()]);
+        return med.days.includes(this.weekdayOf(dateISO));
     },
     getTherapyDayInfo(med, dateISO) {
         if (!med.startDate || !med.durationDays) {
@@ -422,6 +464,7 @@ Object.assign(app, {
 
         while (dosesCount < med.durationDays) {
             const iso = app.getLocalDateString(current);
+            if (iso > dateISO) break;
             // Qui usiamo true per ignorare l'override nel calcolo della sequenza teorica
             const isActiveStandard = this.isMedicationDay(med, iso, true);
 
@@ -546,14 +589,14 @@ Object.assign(app, {
         const start = this.parseLocalDate(med.startDate);
         const totalDoses = med.durationDays;
 
-        if (med.frequency === "alternate") {
+        if (med.frequency && med.frequency !== 'daily') {
             legend.classList.remove('hidden');
         }
 
         let dosesCount = 0;
         let dayOffset = 0;
 
-        while (dosesCount < totalDoses) {
+        while (dosesCount < totalDoses && dayOffset < this.MAX_THERAPY_DAYS) {
             const d = new Date(start);
             d.setDate(start.getDate() + dayOffset);
             const iso = app.getLocalDateString(d);

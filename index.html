@@ -470,17 +470,43 @@
                 <div class="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-6">
                     <h3 class="text-xl font-bold text-slate-800 mb-4">Frequenza Assunzione</h3>
                     <div class="space-y-3">
-                        <button onclick="app.selectFrequency('daily')" class="freq-option w-full p-4 border rounded-xl flex items-center justify-between transition-all hover:bg-slate-50" data-val="daily">
-                            <div class="flex items-center gap-3">
-                                <div class="w-10 h-10 rounded-full bg-blue-100 text-blue-600 flex items-center justify-center"><i class="fa-solid fa-calendar-day"></i></div>
-                                <span class="font-bold text-slate-700">Ogni Giorno</span>
+                        <button onclick="app.selectFrequency('daily')" class="freq-option w-full p-3 border rounded-xl flex items-center justify-between transition-all hover:bg-slate-50" data-val="daily">
+                            <div class="flex items-center gap-3 text-left">
+                                <div class="w-10 h-10 shrink-0 rounded-full bg-blue-100 text-blue-600 flex items-center justify-center"><i class="fa-solid fa-calendar-day"></i></div>
+                                <div>
+                                    <span class="block font-bold text-slate-700">Ogni Giorno</span>
+                                    <span class="block text-xs text-slate-500">O solo nei giorni della settimana scelti</span>
+                                </div>
                             </div>
                             <i class="fa-solid fa-check text-blue-600 hidden check-icon"></i>
                         </button>
-                        <button onclick="app.selectFrequency('alternate')" class="freq-option w-full p-4 border rounded-xl flex items-center justify-between transition-all hover:bg-slate-50" data-val="alternate">
-                            <div class="flex items-center gap-3">
-                                <div class="w-10 h-10 rounded-full bg-orange-100 text-orange-600 flex items-center justify-center"><i class="fa-solid fa-calendar-days"></i></div>
-                                <span class="font-bold text-slate-700">Giorni Alterni</span>
+                        <button onclick="app.selectFrequency('alternate')" class="freq-option w-full p-3 border rounded-xl flex items-center justify-between transition-all hover:bg-slate-50" data-val="alternate">
+                            <div class="flex items-center gap-3 text-left">
+                                <div class="w-10 h-10 shrink-0 rounded-full bg-orange-100 text-orange-600 flex items-center justify-center"><i class="fa-solid fa-calendar-days"></i></div>
+                                <div>
+                                    <span class="block font-bold text-slate-700">Giorni Alterni</span>
+                                    <span class="block text-xs text-slate-500">Un giorno sì e uno no</span>
+                                </div>
+                            </div>
+                            <i class="fa-solid fa-check text-blue-600 hidden check-icon"></i>
+                        </button>
+                        <button onclick="app.selectFrequency('weekly')" class="freq-option w-full p-3 border rounded-xl flex items-center justify-between transition-all hover:bg-slate-50" data-val="weekly">
+                            <div class="flex items-center gap-3 text-left">
+                                <div class="w-10 h-10 shrink-0 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center"><i class="fa-solid fa-calendar-week"></i></div>
+                                <div>
+                                    <span class="block font-bold text-slate-700">Settimanale</span>
+                                    <span class="block text-xs text-slate-500">Una volta a settimana o nei giorni scelti</span>
+                                </div>
+                            </div>
+                            <i class="fa-solid fa-check text-blue-600 hidden check-icon"></i>
+                        </button>
+                        <button onclick="app.selectFrequency('monthly')" class="freq-option w-full p-3 border rounded-xl flex items-center justify-between transition-all hover:bg-slate-50" data-val="monthly">
+                            <div class="flex items-center gap-3 text-left">
+                                <div class="w-10 h-10 shrink-0 rounded-full bg-purple-100 text-purple-600 flex items-center justify-center"><i class="fa-solid fa-calendar"></i></div>
+                                <div>
+                                    <span class="block font-bold text-slate-700">Mensile</span>
+                                    <span class="block text-xs text-slate-500">Lo stesso giorno di ogni mese</span>
+                                </div>
                             </div>
                             <i class="fa-solid fa-check text-blue-600 hidden check-icon"></i>
                         </button>
@@ -898,7 +924,7 @@
                                     <input type="date" id="med-start-date" onchange="app.refreshTherapyUI()" class="w-full border border-slate-200 rounded-lg p-2 text-sm focus:border-blue-500 outline-none bg-white text-center shadow-sm placeholder:text-slate-400">
                                 </div>
                                 <div>
-                                    <label class="block text-[10px] font-semibold text-slate-500 mb-1">Durata (gg)</label>
+                                    <label id="med-duration-label" for="med-duration" class="block text-[10px] font-semibold text-slate-500 mb-1">Durata (gg)</label>
                                     <input type="number" id="med-duration" min="1" oninput="app.refreshTherapyUI()" class="w-full border border-slate-200 rounded-lg p-2 text-sm focus:border-blue-500 outline-none bg-white text-center" placeholder="0">
                                 </div>
                             </div>
@@ -912,6 +938,7 @@
                                         </div>
                                         <i class="fa-solid fa-chevron-right text-slate-300 text-[10px] flex-shrink-0 ml-1"></i>
                                     </div>
+                                    <p id="freq-hint" class="hidden text-[11px] font-semibold text-blue-700 mt-1.5 ml-1"></p>
                                     <input type="hidden" id="med-frequency" value="daily">
                                 </div>
                             </div>
@@ -994,7 +1021,7 @@
                                 </p>
                             </div>
                         </div>
-                        <div>
+                        <div id="med-days-section">
                             <label class="block text-xs font-bold text-slate-500 uppercase mb-2 ml-1">Giorni</label>
                             <div class="grid grid-cols-7 gap-1">
                                 <button class="day-btn time-btn w-full p-3 border border-slate-200 rounded-xl outline-none text-sm" data-day="Lun" onclick="app.toggleDaySelection('Lun', this)">L</button>
@@ -1005,7 +1032,7 @@
                                 <button class="day-btn time-btn w-full p-3 border border-slate-200 rounded-xl outline-none text-sm" data-day="Sab" onclick="app.toggleDaySelection('Sab', this)">S</button>
                                 <button class="day-btn time-btn w-full p-3 border border-slate-200 rounded-xl outline-none text-sm" data-day="Dom" onclick="app.toggleDaySelection('Dom', this)">D</button>
                             </div>
-                            <p class="text-[10px] text-slate-400 mt-2 text-center">Nessun giorno selezionato = Tutti i giorni</p>
+                            <p id="med-days-hint" class="text-[10px] text-slate-400 mt-2 text-center">Nessun giorno selezionato = Tutti i giorni</p>
                         </div>
                     </div>
                     <input type="hidden" id="input-med-edit-id">

@@ -337,7 +337,7 @@ Object.assign(app, {
 
                                                                     <div class="text-[10px] text-slate-400 mt-1">
 
-                                                                        ${(Array.isArray(med.days) && med.days.length) ? app.escapeHTML(med.days.join(', ')) : (med.frequency === 'alternate' ? 'A giorni alterni' : 'Tutti i giorni')}
+                                                                        ${app.escapeHTML(this.describeFrequency(med))}
 
                                                                     </div>
 
@@ -347,6 +347,7 @@ Object.assign(app, {
 
                                                                     ${med.time === 'Al Bisogno'
                 ? `<span class="text-xs text-slate-400">N.A. (Al bisogno)</span>`
+                : schedCount === 0 ? `<span class="text-xs text-slate-400">Nessuna dose prevista</span>`
                 : `
 
                                                                         <div class="flex items-center justify-end gap-2">

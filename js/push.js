@@ -6,7 +6,7 @@
 //   segnale è sw.js a leggerlo e a comporre la notifica.
 
 Object.assign(app, {
-    PUSH_DAYS: 30,        // giorni programmati in anticipo (si rinnovano a ogni apertura dell'app)
+    PUSH_DAYS: 32,        // più di un mese, per i farmaci mensili: giorni programmati in anticipo (si rinnovano a ogni apertura dell'app)
     PUSH_STATE_KEY: 'MedicineProPush',
     pushSyncTimer: null,
 

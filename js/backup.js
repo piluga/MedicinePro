@@ -79,6 +79,8 @@ Object.assign(app, {
                     content += `- ${m.name}`;
                     if (this.isSuspended(m)) content += ` (SOSPESO)`;
                     if (m.specificTime) content += ` | Ore ${m.specificTime}`;
+                    const freq = this.describeFrequency(m);
+                    if (time !== 'Al Bisogno' && freq !== 'Tutti i giorni') content += ` | ${freq}`;
                     //if (m.category) content += ` (${m.category})`;
                     if (m.dose) content += ` | Dose: ${m.dose}`;
                     //if (m.usage) content += ` | Uso: ${m.usage}`;

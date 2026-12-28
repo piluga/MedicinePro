@@ -73,9 +73,12 @@ Object.assign(app, {
         const idx = this.selectedDays.indexOf(day);
         idx > -1 ? this.selectedDays.splice(idx, 1) : this.selectedDays.push(day);
         this.updateDayUI();
+        this.updateFrequencyUI();
         // Il calendario della terapia mostra solo i giorni scelti
         if (!document.getElementById('therapy-month-wrapper').classList.contains('hidden')) {
             this.renderTherapyPreview(this.getTherapyDraft());
+            // Una volta a settimana la fine dipende dai giorni scelti
+            this.updateTherapyStatusUI(this.getTherapyDraft());
         }
     },
     updateDayUI() {
@@ -188,25 +191,16 @@ Object.assign(app, {
         document.getElementById('med-start-date').value = '';
         document.getElementById('med-duration').value = '';
 
-        // 2. Resetta il valore della Frequenza (Database)
-        document.getElementById('med-frequency').value = 'daily';
+        // 2. Rimetti la frequenza "Ogni Giorno"
+        this.selectFrequency('daily');
 
-        // 3. --- AGGIUNTA FONDAMENTALE: Resetta la grafica della Frequenza ---
-        // Devi dire all'interfaccia di scrivere "Ogni giorno" e rimettere l'icona base
-        const freqText = document.getElementById('freq-text-display');
-        const freqIcon = document.getElementById('freq-icon-display');
-
-        if (freqText) freqText.textContent = 'Ogni giorno';
-        if (freqIcon) freqIcon.className = 'fa-solid fa-calendar-day text-slate-400 text-xs';
-        // -------------------------------------------------------------------
-
-        // 4. Nascondi tutte le sezioni di anteprima calendario e stato
+        // 3. Nascondi tutte le sezioni di anteprima calendario e stato
         document.getElementById('therapy-preview').classList.add('hidden');
         document.getElementById('therapy-month-wrapper').classList.add('hidden');
         document.getElementById('therapy-status-box').classList.add('hidden');
         document.getElementById('therapy-legend').classList.add('hidden');
 
-        // 5. Resetta la variabile interna del mese visualizzato
+        // 4. Resetta la variabile interna del mese visualizzato
         this.currentTherapyMonth = null;
 
         this.showAlert("Reset", "Date e frequenza reimpostate.");
@@ -230,16 +224,17 @@ Object.assign(app, {
         const frequency = document.getElementById('med-frequency').value;
         const { specificDays = {}, daySpecificTimes = {}, daySpecificDoses = {}, suspensions = [] } = this.currentEditingMed || {};
         return {
-            startDate, durationDays, frequency,
-            endDate: this.calculateEndDate(startDate, durationDays, frequency),
+            startDate, durationDays, frequency, days: [...this.selectedDays],
+            endDate: this.calculateEndDate(startDate, durationDays, frequency, this.selectedDays),
             specificDays, daySpecificTimes, daySpecificDoses, suspensions
         };
     },
     refreshTherapyUI() {
+        this.updateFrequencyUI();
         const tempMed = this.getTherapyDraft();
         if (!tempMed) return;
-        // Giorni alterni senza scadenza: nessuna fine da mostrare
-        if (tempMed.frequency === 'alternate' && !document.getElementById('med-duration').value) {
+        // Giorni alterni, settimanale o mensile senza scadenza: nessuna fine da mostrare
+        if (tempMed.frequency !== 'daily' && !document.getElementById('med-duration').value) {
             this.renderTherapyPreview(null);
             this.updateTherapyStatusUI(null);
             return;
@@ -282,7 +277,6 @@ Object.assign(app, {
             // ... (resto della funzione invariato)
             document.getElementById('med-box-qty').value = med.boxQty ?? 0;
             document.getElementById('med-min-qty').value = med.minQty ?? 0;
-            this.selectFrequency(med.frequency || "daily");
             document.getElementById('med-start-date').value = med.startDate || "";
             document.getElementById('med-duration').value = med.durationDays ?? "";
             document.getElementById('med-modal-title').textContent = "Modifica Farmaco";
@@ -291,6 +285,7 @@ Object.assign(app, {
             this.selectedTimes = relatedMeds.map(m => m.time);
             this.setSlotTimes(relatedMeds);
             this.selectedDays = Array.isArray(med.days) ? [...med.days] : [];
+            this.selectFrequency(med.frequency || "daily");
             this.updateTherapyStatusUI(med);
             this.renderTherapyPreview(med);
             this.initTherapyMonthSwipe();
@@ -357,7 +352,9 @@ Object.assign(app, {
         const frequency = document.getElementById('med-frequency').value;
         const startDate = document.getElementById('med-start-date')?.value || null;
         const durationDays = parseInt(document.getElementById('med-duration')?.value) || null;
-        const endDate = this.calculateEndDate(startDate, durationDays, frequency);
+        // Una volta al mese conta il giorno del mese: quelli della settimana non si usano
+        const days = frequency === 'monthly' ? [] : [...this.selectedDays];
+        const endDate = this.calculateEndDate(startDate, durationDays, frequency, days);
 
         const boxQty = parseFloat(document.getElementById('med-box-qty').value) || 0;
         const minQty = parseFloat(document.getElementById('med-min-qty').value) || 0;
@@ -368,13 +365,13 @@ Object.assign(app, {
         const blisterCount = parseFloat(document.getElementById('med-blister-count').value) || 0;
         const pillsPerBlister = parseFloat(document.getElementById('med-pills-per-blister').value) || 0;
 
-        return { name, category, type, dose, usage, frequency, startDate, durationDays, endDate,
+        return { name, category, type, dose, usage, frequency, days, startDate, durationDays, endDate,
             boxQty, minQty, imageToSave, blisterCount, pillsPerBlister, slots };
     },
 
     // Controlli prima del salvataggio (mostra il messaggio e restituisce false se manca qualcosa)
     validateMedForm(form) {
-        const { name, startDate, durationDays, frequency } = form;
+        const { name, startDate, durationDays, frequency, days } = form;
         if (!name || this.selectedTimes.length === 0) {
             this.showAlert("Dati mancanti", "Inserisci almeno il Nome e la Fascia oraria.");
             return false;
@@ -384,13 +381,24 @@ Object.assign(app, {
         if (frequency === 'alternate' && !startDate) {
             this.showAlert(
                 "Manca la data di inizio",
-                "Per un farmaco a giorni alterni indica la data di inizio: serve a sapere in quali giorni va preso.\n\nSe è una cura senza scadenza, lascia vuota la durata."
+                "Per un farmaco a giorni alterni indica la data di inizio: serve a sapere in quali giorni va preso.\n\nSe è una cura senza scadenza, lascia vuoto il numero di assunzioni."
+            );
+            return false;
+        }
+
+        if (!startDate && (frequency === 'monthly' || (frequency === 'weekly' && days.length === 0))) {
+            this.showAlert(
+                "Manca la data di inizio",
+                (frequency === 'monthly'
+                    ? "Per un farmaco mensile indica la data di inizio: sarà previsto lo stesso giorno di ogni mese."
+                    : "Per un farmaco settimanale indica la data di inizio oppure scegli il giorno della settimana.") +
+                "\n\nSe è una cura senza scadenza, lascia vuoto il numero di assunzioni."
             );
             return false;
         }
 
         // NUOVO CONTROLLO VALIDAZIONE PERIODO TERAPIA
-        if (startDate && durationDays <= 0 && frequency !== 'alternate') {
+        if (startDate && durationDays <= 0 && frequency === 'daily') {
             this.showAlert(
                 "Periodo Terapia Incompleto",
                 "Hai selezionato una data di inizio ma non la durata.\n\nInserisci il numero di giorni di terapia oppure clicca su 'Resetta date' se è una cura continuativa senza scadenza."
@@ -420,7 +428,7 @@ Object.assign(app, {
             durationDays: form.durationDays,
             endDate: form.endDate,
             time,
-            days: Array.isArray(this.selectedDays) ? [...this.selectedDays] : [],
+            days: [...form.days],
             frequency: form.frequency,
             taken: false,
             boxQty: form.boxQty,
@@ -467,7 +475,7 @@ Object.assign(app, {
             // Terapia prolungata: l'avviso di fine dovrà ricomparire
             if (!form.endDate || form.endDate >= today) m.therapyEndedAlertShown = false;
             if (!samePattern) delete m.pastStarts;
-            m.days = Array.isArray(this.selectedDays) ? [...this.selectedDays] : [];
+            m.days = [...form.days];
             m.frequency = form.frequency;
             m.blisterCount = form.blisterCount;
             m.pillsPerBlister = form.pillsPerBlister;
@@ -687,8 +695,10 @@ Object.assign(app, {
 
     // Intestazione cliccabile di una fascia oraria (icona, nome, "2 / 3 assunti")
     buildTimeSectionHeader(time, meds) {
-        // I farmaci sospesi non contano nel "presi / totale"
-        const activeMeds = meds.filter(m => !this.isSuspended(m));
+        // Nel "presi / totale" contano solo i farmaci di oggi: non i sospesi né quelli previsti altri giorni
+        const today = this.getLocalDateString();
+        const activeMeds = meds.filter(m => !this.isSuspended(m) &&
+            (time === 'Al Bisogno' || m.taken || this.isScheduledOn(m, today)));
         const totalCount = activeMeds.length;
         const takenCount = activeMeds.filter(m => m.taken).length;
         const isOpen = this.expandedSections.includes(time);
@@ -718,7 +728,7 @@ Object.assign(app, {
 
                                             <h4 class="font-bold text-slate-700 text-sm">${time}</h4>
 
-                                            <p class="text-[10px] text-slate-400 font-semibold">${takenCount} / ${totalCount} assunti</p>
+                                            <p class="text-[10px] text-slate-400 font-semibold">${totalCount ? `${takenCount} / ${totalCount} assunti` : 'Niente da prendere oggi'}</p>
 
                                         </div>
 
@@ -797,7 +807,10 @@ Object.assign(app, {
             therapyBadge += `<div class="therapy-badge ${therapy.cls}"><span class="label">${therapy.label}</span><span class="dot">•</span><span class="sub">${therapy.sub}</span></div>`;
         }
         if (!isToday && !suspension) {
-            therapyBadge += `<div class="therapy-badge gray"><span class="label">Oggi non previsto</span></div>`;
+            // Con intervalli lunghi serve sapere quando tocca
+            const next = ['weekly', 'monthly'].includes(med.frequency) ? this.getNextScheduledDate(med) : null;
+            const nextTxt = next ? `<span class="dot">•</span><span class="sub">prossima ${this.parseLocalDate(next).toLocaleDateString('it-IT', { weekday: 'short', day: 'numeric', month: 'numeric' })}</span>` : '';
+            therapyBadge += `<div class="therapy-badge gray"><span class="label">Oggi non previsto</span>${nextTxt}</div>`;
         }
         return therapyBadge;
     },
@@ -1215,11 +1228,18 @@ Object.assign(app, {
         return this.getLocalDateString(d);
     },
 
-    // Durata (giorni o, a giorni alterni, numero di dosi) che porta la fine a "endISO",
+    // Durata (giorni o, se non è ogni giorno, numero di assunzioni) che porta la fine a "endISO",
     // così il modulo di modifica ricalcola la stessa data
     durationForEndDate(med, endISO) {
-        const diff = Math.round((this.parseLocalDate(endISO) - this.parseLocalDate(med.startDate)) / 86400000);
-        return med.frequency === 'alternate' ? Math.floor(diff / 2) + 1 : diff + 1;
+        let count = 0;
+        const d = this.parseLocalDate(med.startDate);
+        for (let i = 0; i < this.MAX_THERAPY_DAYS; i++) {
+            const iso = this.getLocalDateString(d);
+            if (iso > endISO) break;
+            if (this.isFrequencyDay(med.frequency, med.startDate, med.days, iso)) count++;
+            d.setDate(d.getDate() + 1);
+        }
+        return count;
     },
 
     findCurrentMed(id) {

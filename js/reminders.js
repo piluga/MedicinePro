@@ -80,6 +80,14 @@ Object.assign(app, {
         } else if (med.frequency === 'alternate') {
             // Giorni alterni
             rrule = `FREQ=DAILY;INTERVAL=2`;
+        } else if (med.frequency === 'weekly') {
+            // Stesso giorno della settimana della data di inizio
+            rrule = `FREQ=WEEKLY`;
+        } else if (med.frequency === 'monthly') {
+            // Stesso giorno del mese; dal 29 in poi, nei mesi più corti, l'ultimo giorno
+            const day = startD.getDate();
+            rrule = day <= 28 ? `FREQ=MONTHLY;BYMONTHDAY=${day}`
+                : `FREQ=MONTHLY;BYMONTHDAY=${[28, 29, 30, 31].filter(n => n <= day).join(',')};BYSETPOS=-1`;
         } else {
             // Tutti i giorni
             rrule = `FREQ=DAILY`;
